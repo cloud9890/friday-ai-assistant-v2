@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { checkWritePath } from '../security/path-policy.js';
+import { readJsonFile, writeJsonAtomic } from './json-store.js';
 
 const MAX_TRASH_ITEMS = 100;
 
@@ -20,20 +21,12 @@ function manifestFile() {
 }
 
 function load() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(manifestFile(), 'utf8'));
-    return { items: Array.isArray(parsed.items) ? parsed.items : [] };
-  } catch {
-    return { items: [] };
-  }
+  const parsed = readJsonFile(manifestFile(), {});
+  return { items: Array.isArray(parsed?.items) ? parsed.items : [] };
 }
 
 function persist(store) {
-  const file = manifestFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(manifestFile(), store);
 }
 
 function moveCrossDevice(src, dest) {

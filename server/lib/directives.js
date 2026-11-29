@@ -4,9 +4,9 @@
    and F.R.I.D.A.Y.'s voice/agent skills share the same live task list.
    ========================================================================== */
 
-import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { readJsonFile, writeJsonAtomic } from './json-store.js';
 
 const MAX_DIRECTIVES = 200;
 const MAX_TEXT = 240;
@@ -16,20 +16,12 @@ function directivesFile() {
 }
 
 function load() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(directivesFile(), 'utf8'));
-    return { directives: Array.isArray(parsed.directives) ? parsed.directives : [] };
-  } catch {
-    return { directives: [] };
-  }
+  const parsed = readJsonFile(directivesFile(), {});
+  return { directives: Array.isArray(parsed?.directives) ? parsed.directives : [] };
 }
 
 function persist(store) {
-  const file = directivesFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(directivesFile(), store);
 }
 
 function cleanText(text) {

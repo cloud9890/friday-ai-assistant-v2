@@ -5,9 +5,9 @@
    export. Atomic PID+random writes prevent torn files.
    ========================================================================== */
 
-import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { readJsonFile, writeJsonAtomic } from './json-store.js';
 
 const MAX_SESSIONS = 100;
 const MAX_MESSAGES_PER_SESSION = 200;
@@ -19,20 +19,12 @@ function sessionsFile() {
 }
 
 function load() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(sessionsFile(), 'utf8'));
-    return { sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [] };
-  } catch {
-    return { sessions: [] };
-  }
+  const parsed = readJsonFile(sessionsFile(), {});
+  return { sessions: Array.isArray(parsed?.sessions) ? parsed.sessions : [] };
 }
 
 function persist(store) {
-  const file = sessionsFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(sessionsFile(), store);
 }
 
 function makeId() {

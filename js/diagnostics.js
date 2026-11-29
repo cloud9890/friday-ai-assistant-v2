@@ -5,7 +5,7 @@
    ========================================================================== */
 
 import { checkHealth } from './ai-client.js';
-import { soundFX } from '../sound-fx.js';
+import { soundFX } from './sound-fx.js';
 
 export class DiagnosticsManager {
   constructor(app) {

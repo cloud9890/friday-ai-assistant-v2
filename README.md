@@ -20,7 +20,7 @@ Every metric, file action, and automation result is real — there is no simulat
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────┐
-│  Browser HUD  (index.html · app.js · ui-manager.js · js/*)                │
+│  Browser HUD  (index.html · app.js · js/* · js/hud/*)                     │
 │  Sessions · Safe Markdown · Attachments · Voice / TTS · Telemetry · Modal │
 └───────────────────────────────┬───────────────────────────────────────────┘
                                 │ Same-Origin /api/*  (HttpOnly friday_sid)
@@ -211,18 +211,20 @@ All `/api/*` endpoints (except canonical `GET /api/health` and `POST /api/auth/s
 ## Project Structure
 
 ```text
-├── index.html, style.css, app.js, ui-manager.js   # Stark Tactical HUD v5
-├── js/                                            # Client modules (markdown, voice, ai-client, directives, telemetry, screen, visualizer)
+├── index.html, style.css, app.js                  # Stark Tactical HUD v5 entrypoint & coordinator
+├── js/                                            # Client modules (ui-manager, sound-fx, markdown, voice, ai-client, directives, diagnostics, telemetry, screen, visualizer)
+│   └── hud/                                       # Modular HUD controllers (sessions-attachments, panels, control-center)
 ├── vite.config.js                                 # Vite config + client secret-exposure guard
 ├── vite-plugin-ai.js                              # /api/chat, /api/stt, /api/tts, /api/health
-├── vite-plugin-agent.js                           # /api/agent SSE loop + all authenticated HUD routes
+├── vite-plugin-agent.js                           # Agent middleware entrypoint (security guards, lifecycles, route composition)
 ├── server/
+│   ├── routes/                                    # Modular HTTP routes (agent-sse, workspace-routes, automation-routes, system-routes, route-utils)
 │   ├── agent/                                     # ReAct loop, tool schemas, intent booster, system prompt
 │   ├── middleware/                                # origin-guard, authentication, api-auth
 │   ├── security/                                  # kernel, risk, permissions, path/network/app/command policies, audit
 │   ├── skills/                                    # Registry + 47 self-describing skill modules
 │   ├── memory/                                    # Persistent facts & episodic log
-│   ├── lib/                                       # RAG vector-store, extractors, MCP client, scheduler, sessions, directives, routines, trash, telemetry, settings, task-queue
+│   ├── lib/                                       # Shared atomic json-store, RAG vector-store, extractors, MCP client, scheduler, sessions, directives, routines, trash, telemetry, settings, task-queue, volume.ps1
 │   ├── web-agent/                                 # Puppeteer browser session, ARIA snapshotter, popup/URL policy
 │   └── desktop-agent/                             # Windows UIA PowerShell bridge
 └── test/                                          # Node built-in test suites (agent, lib, memory, security, skills, web-agent)

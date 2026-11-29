@@ -5,7 +5,7 @@
    any legacy localStorage directives on first load.
    ========================================================================== */
 
-import { soundFX } from '../sound-fx.js';
+import { soundFX } from './sound-fx.js';
 import {
   fetchDirectivesApi,
   addDirectiveApi,

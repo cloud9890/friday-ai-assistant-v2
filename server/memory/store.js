@@ -5,9 +5,8 @@
    File lives in data/ (gitignored).
    ========================================================================== */
 
-import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
+import { readJsonFile, writeJsonAtomic } from '../lib/json-store.js';
 
 const MEMORY_FILE = path.join(process.cwd(), 'data', 'memory.json');
 const MAX_FACTS = 200;
@@ -19,25 +18,17 @@ let cache = null;
 
 function load() {
   if (cache) return cache;
-  try {
-    const raw = fs.readFileSync(MEMORY_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    cache = {
-      facts: Array.isArray(parsed.facts) ? parsed.facts : [],
-      episodes: Array.isArray(parsed.episodes) ? parsed.episodes : []
-    };
-  } catch {
-    cache = { facts: [], episodes: [] };
-  }
+  const parsed = readJsonFile(MEMORY_FILE, {});
+  cache = {
+    facts: Array.isArray(parsed?.facts) ? parsed.facts : [],
+    episodes: Array.isArray(parsed?.episodes) ? parsed.episodes : []
+  };
   return cache;
 }
 
 function persist() {
   try {
-    fs.mkdirSync(path.dirname(MEMORY_FILE), { recursive: true });
-    const tmp = `${MEMORY_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(cache, null, 2), 'utf8');
-    fs.renameSync(tmp, MEMORY_FILE);
+    writeJsonAtomic(MEMORY_FILE, cache);
   } catch (e) {
     console.warn('Memory persist failed:', e.message);
   }
