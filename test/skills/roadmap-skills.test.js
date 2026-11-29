@@ -7,13 +7,26 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { authorize } from '../../server/security/kernel.js';
-import { policyHints, executeSkill } from '../../server/skills/registry.js';
-import { desktopDir } from '../../server/lib/paths.js';
-import { emptyTrash } from '../../server/lib/trash.js';
-import { deleteDirective, listDirectives } from '../../server/lib/directives.js';
-import { deleteRoutine, listRoutines } from '../../server/lib/routines.js';
-import {
+import { execFileSync } from 'child_process';
+
+const origCwd = process.cwd();
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-skills-'));
+const fakeHome = path.join(tmpDir, 'home');
+const workDir = path.join(tmpDir, 'work');
+fs.mkdirSync(path.join(fakeHome, 'Desktop'), { recursive: true });
+fs.mkdirSync(path.join(fakeHome, 'Documents'), { recursive: true });
+fs.mkdirSync(workDir, { recursive: true });
+process.env.FRIDAY_HOME_DIR = fakeHome;
+process.env.FRIDAY_AUDIT_LOG = path.join(workDir, 'audit.jsonl');
+process.chdir(workDir);
+
+const { authorize } = await import('../../server/security/kernel.js');
+const { policyHints, executeSkill } = await import('../../server/skills/registry.js');
+const { desktopDir } = await import('../../server/lib/paths.js');
+const { emptyTrash } = await import('../../server/lib/trash.js');
+const { deleteDirective, listDirectives } = await import('../../server/lib/directives.js');
+const { deleteRoutine, listRoutines } = await import('../../server/lib/routines.js');
+const {
   validateServerSpec,
   addConfiguredServer,
   removeConfiguredServer,
@@ -21,21 +34,17 @@ import {
   disconnectServer,
   getMcpOpenAITools,
   invokeMcpTool
-} from '../../server/lib/mcp-client.js';
+} = await import('../../server/lib/mcp-client.js');
 
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-skills-'));
 const desktopCleanup = [];
 const addedMcpIds = [];
 
-// Ensure Desktop directory exists in sandbox environments (Linux container)
-fs.mkdirSync(desktopDir, { recursive: true });
-
 after(() => {
-  for (const p of desktopCleanup) {
-    try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* ignore */ }
-  }
   for (const id of addedMcpIds) {
     try { disconnectServer(id); removeConfiguredServer(id); } catch { /* ignore */ }
+  }
+  for (const p of desktopCleanup) {
+    try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore */ }
   }
   for (const d of listDirectives().filter(x => x.text.includes('__roadmap_skill_test__'))) {
     deleteDirective(d.id);
@@ -44,7 +53,10 @@ after(() => {
     deleteRoutine(r.id);
   }
   emptyTrash();
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  delete process.env.FRIDAY_HOME_DIR;
+  delete process.env.FRIDAY_AUDIT_LOG;
+  process.chdir(origCwd);
+  fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function runViaKernel(tool, args) {
@@ -82,7 +94,7 @@ test('move_path renames cleanly, refuses overwrite, and soft-trash + restore_del
   desktopCleanup.push(srcFull, dstFull);
   fs.writeFileSync(srcFull, 'roundtrip content', 'utf8');
 
-  const moved = await runViaKernel('move_path', { name: srcName, parent: 'desktop', newName: dstName, destParent: 'desktop' });
+  const moved = await runViaKernel('move_path', { name: srcName, fromParent: 'desktop', newName: dstName, toParent: 'desktop' });
   assert.equal(moved.decision.decision, 'allow');
   assert.equal(fs.existsSync(srcFull), false);
   assert.equal(fs.readFileSync(dstFull, 'utf8'), 'roundtrip content');
@@ -137,7 +149,16 @@ test('manage_directives, manage_routines, and run_routine kernel policy checks',
 });
 
 test('git_summary, search_code, and daily_briefing execute cleanly via kernel', async () => {
-  const repoDir = process.cwd();
+  const repoDir = path.join(desktopDir, `friday_git_repo_${Date.now()}`);
+  desktopCleanup.push(repoDir);
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.writeFileSync(path.join(repoDir, 'daily_briefing.js'), 'export const heading = "Daily Briefing";\n', 'utf8');
+  execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.name', 'Friday Test'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['commit', '-m', 'Initial test commit'], { cwd: repoDir, stdio: 'ignore' });
+
   const gitRes = await runViaKernel('git_summary', { path: repoDir });
   assert.equal(gitRes.decision.decision, 'allow');
   assert.match(gitRes.output, /Branch:/);
