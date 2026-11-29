@@ -8,6 +8,7 @@
    ========================================================================== */
 
 import crypto from 'crypto';
+import path from 'path';
 
 export const SESSION_COOKIE = 'friday_sid';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -15,11 +16,35 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 /** Routes callable without a session (bootstrap + read-only liveness only). */
 const PUBLIC_PATHS = new Set(['/api/auth/session', '/api/health']);
 
-/** Case-insensitive-neutral path (query string stripped) for a connect request. */
-function pathOf(req) {
-  const raw = String(req.url || '');
-  const q = raw.indexOf('?');
-  return q === -1 ? raw : raw.slice(0, q);
+/**
+ * Extracts raw and normalized lowercase request paths (query string stripped).
+ * Connect matches mounted middleware routes case-insensitively without
+ * resolving `..`, so we check BOTH forms and only allow public-path exemptions
+ * when the path is already canonical (no `..`, duplicate slashes, or encoding).
+ */
+export function inspectPath(req) {
+  const rawUrl = String(req.url || '');
+  const q = rawUrl.indexOf('?');
+  const rawOriginal = q === -1 ? rawUrl : rawUrl.slice(0, q);
+  const raw = rawOriginal.toLowerCase();
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw).toLowerCase();
+  } catch {
+    // Malformed percent-encoding stays non-canonical so it fails closed.
+    return { raw, normalized: raw, isCanonical: false };
+  }
+  const normalized = path.posix.normalize(decoded || '/');
+  const isCanonical = rawOriginal === raw && raw === decoded && decoded === normalized && !raw.includes('..') && !raw.includes('\\');
+  return { raw, normalized, isCanonical };
+}
+
+export function isApiPath(req) {
+  const { raw, normalized } = inspectPath(req);
+  return (
+    raw === '/api' || raw.startsWith('/api/') ||
+    normalized === '/api' || normalized.startsWith('/api/')
+  );
 }
 
 /** Reads one cookie value from the raw Cookie header (no dependency). */
@@ -109,10 +134,9 @@ export function createAuth(options = {}) {
   /** connect middleware: gates every non-public /api/* request. */
   function install(middlewares) {
     middlewares.use((req, res, next) => {
-      const p = pathOf(req);
-      // Static assets, HMR and the SPA itself are untouched.
-      if (!p.startsWith('/api/')) return next();
-      if (PUBLIC_PATHS.has(p)) return next();
+      if (!isApiPath(req)) return next();
+      const { raw, isCanonical } = inspectPath(req);
+      if (isCanonical && PUBLIC_PATHS.has(raw)) return next();
 
       // Defense in depth: a cross-site page never reaches an executor here,
       // even if it somehow obtained a cookie (SameSite also blocks that).

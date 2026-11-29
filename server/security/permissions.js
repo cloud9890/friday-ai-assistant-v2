@@ -14,29 +14,24 @@ export { PERMISSION };
 const TOOL_SECURITY = capabilityTable();
 export { TOOL_SECURITY, RISK, CONFIRMATION };
 
-/** Endpoint path -> capability key. Used by the server gate. */
+/** Active HTTP routes that dispatch directly to a skill via the kernel. */
 export const ENDPOINT_TO_TOOL = {
-  '/api/open-app': 'open_desktop_app',
-  '/api/save-file': 'create_document',
-  '/api/system-volume': 'change_system_volume',
-  '/api/media-control': 'control_media',
-  '/api/system-stats': 'fetch_system_status',
-  '/api/search-files': 'search_local_files',
-  '/api/web-scrape': 'search_web_summary',
-  '/api/web-agent': 'inspect_and_interact_web',
-  '/api/play-media': 'play_media',
-  '/api/execute-macro': 'execute_macro',
-  '/api/vision': 'analyze_screen',
   '/api/knowledge/index': 'index_folder',
   '/api/knowledge/search': 'search_knowledge'
 };
 
-/** Endpoints that carry no authority and therefore skip policy evaluation. */
+/** Endpoints that carry no direct skill authority or go through the agent loop. */
 export const PUBLIC_ENDPOINTS = [
   '/api/auth/session',
   '/api/health',
   '/api/chat',
-  '/api/tts'
+  '/api/tts',
+  '/api/stt',
+  '/api/agent',
+  '/api/memory',
+  '/api/tasks',
+  '/api/knowledge/stats',
+  '/api/notifications'
 ];
 
 export function getToolMetadata(name) {
@@ -51,6 +46,8 @@ export function metadataForEndpoint(pathname) {
 /**
  * Validates the shape of model-supplied arguments against the metadata schema.
  * Only the declared fields survive, so unexpected keys never reach executors.
+ * Supports plain type strings ('string' | 'number' | 'boolean' | 'array' | 'object')
+ * and descriptor objects ({ type, enum, required }).
  *
  * @returns {{ok: boolean, clean?: object, reason?: string}}
  */
@@ -59,18 +56,35 @@ export function validateInput(schema, args) {
   const source = (args && typeof args === 'object' && !Array.isArray(args)) ? args : {};
 
   const clean = {};
-  for (const [field, type] of Object.entries(schema)) {
+  for (const [field, spec] of Object.entries(schema)) {
+    const descriptor = (spec && typeof spec === 'object') ? spec : { type: spec };
+    const type = descriptor.type;
     const value = source[field];
-    if (value === undefined) continue;
+
+    if (value === undefined) {
+      if (descriptor.required) {
+        return { ok: false, reason: `field "${field}" is required` };
+      }
+      continue;
+    }
 
     if (type === 'string' && typeof value !== 'string') {
       return { ok: false, reason: `field "${field}" must be a string` };
     }
-    if (type === 'number' && typeof value !== 'number') {
-      return { ok: false, reason: `field "${field}" must be a number` };
+    if (type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
+      return { ok: false, reason: `field "${field}" must be a finite number` };
+    }
+    if (type === 'boolean' && typeof value !== 'boolean') {
+      return { ok: false, reason: `field "${field}" must be a boolean` };
     }
     if (type === 'array' && !Array.isArray(value)) {
       return { ok: false, reason: `field "${field}" must be an array` };
+    }
+    if (type === 'object' && (!value || typeof value !== 'object' || Array.isArray(value))) {
+      return { ok: false, reason: `field "${field}" must be an object` };
+    }
+    if (Array.isArray(descriptor.enum) && !descriptor.enum.includes(value)) {
+      return { ok: false, reason: `field "${field}" must be one of: ${descriptor.enum.join(', ')}` };
     }
     clean[field] = value;
   }

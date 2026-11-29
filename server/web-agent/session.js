@@ -179,6 +179,17 @@ export class BrowserSession {
     this.pages.clear();
     this.activeTabId = null;
   }
+
+  /** Synchronous kill fallback for Node's `exit` event (where async work cannot run). */
+  killSync() {
+    try {
+      const proc = this.browser?.process?.();
+      if (proc && !proc.killed) proc.kill('SIGKILL');
+    } catch {}
+    this.browser = null;
+    this.pages.clear();
+    this.activeTabId = null;
+  }
 }
 
 export function getSession() {
@@ -189,6 +200,6 @@ export function getSession() {
 // Best effort teardown so a dev-server restart does not orphan Chromium.
 process.on('exit', () => {
   try {
-    if (singleton) singleton.closeAll();
+    if (singleton) singleton.killSync();
   } catch {}
 });

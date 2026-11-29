@@ -14,13 +14,13 @@ import path from 'path';
 
 export const MAX_EXTRACT_BYTES = 5 * 1024 * 1024;
 
-const TEXT_EXTENSIONS = new Set([
+export const TEXT_EXTENSIONS = new Set([
   '.txt', '.text', '.md', '.markdown', '.mdx', '.rst', '.log', '.csv', '.tsv',
   '.json', '.jsonl', '.ndjson', '.yml', '.yaml', '.toml', '.ini', '.cfg', '.conf',
   '.xml', '.html', '.htm', '.css', '.scss', '.less', '.sql',
   '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.py', '.rb', '.go', '.rs',
   '.java', '.kt', '.c', '.h', '.cpp', '.hpp', '.cs', '.php', '.swift', '.sh',
-  '.ps1', '.bat', '.cmd', '.gradle', '.properties', '.env'
+  '.ps1', '.bat', '.cmd', '.gradle', '.properties'
 ]);
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.tif', '.tiff', '.heic', '.ico']);

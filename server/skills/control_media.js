@@ -2,11 +2,8 @@
    F.R.I.D.A.Y. // SKILL — CONTROL MEDIA (play/pause/skip)
    ========================================================================== */
 
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
+import { execFile } from 'child_process';
 import { RISK, CONFIRMATION, PERMISSION } from '../security/risk.js';
-import { runPowerShellScript } from './helpers.js';
 
 export default {
   name: 'control_media',
@@ -34,9 +31,12 @@ export default {
       Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue
       [Keyboard]::keybd_event(${vk}, 0, 0, 0)
       [Keyboard]::keybd_event(${vk}, 0, 2, 0)`;
-    const tempScriptPath = path.join(os.tmpdir(), 'friday_media_control.ps1');
-    fs.writeFileSync(tempScriptPath, psScript);
-    runPowerShellScript(tempScriptPath, []);
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      { windowsHide: true, timeout: 10000 },
+      (err) => { if (err) console.warn('Media control failed:', err.message); }
+    );
     return `Media control executed (${action}).`;
   }
 };

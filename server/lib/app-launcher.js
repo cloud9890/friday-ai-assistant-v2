@@ -62,12 +62,15 @@ export function primeStartAppsCache() {
 export function findStartApp(appName) {
   if (!startAppsCache) return null;
   const clean = String(appName).toLowerCase().trim();
+  if (clean.length < 2) return null;
   if (startAppsCache.has(clean)) return `shell:AppsFolder\\${startAppsCache.get(clean)}`;
   const hits = [...startAppsCache.entries()].filter(([name]) => name.includes(clean));
   return hits.length === 1 ? `shell:AppsFolder\\${hits[0][1]}` : null;
 }
 
 export function findAppShortcut(appName) {
+  const clean = String(appName || '').toLowerCase().trim();
+  if (clean.length < 2) return null;
   const pathsToSearch = [
     path.join(homeDir, 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
     path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
@@ -83,7 +86,7 @@ export function findAppShortcut(appName) {
         if (file.isDirectory()) {
           const res = searchDir(path.join(dirPath, file.name));
           if (res) return res;
-        } else if (file.name.toLowerCase().includes(appName.toLowerCase()) && file.name.toLowerCase().endsWith('.lnk')) {
+        } else if (file.name.toLowerCase().includes(clean) && file.name.toLowerCase().endsWith('.lnk')) {
           return path.join(dirPath, file.name);
         }
       }

@@ -1,6 +1,6 @@
 /* Notification bus: monotonic ids, high-water polling, and no native toast
    during tests (FRIDAY_NO_TOAST). */
-import { test, beforeEach } from 'node:test';
+import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,12 +8,18 @@ import os from 'node:os';
 
 process.env.FRIDAY_NO_TOAST = '1'; // never spawn PowerShell from the suite
 
+const origCwd = process.cwd();
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-notify-'));
 process.chdir(scratch);
 
 const {
   notify, listNotifications, latestNotificationId, notificationsFilePath
 } = await import('../../server/lib/notify.js');
+
+after(() => {
+  process.chdir(origCwd);
+  fs.rmSync(scratch, { recursive: true, force: true });
+});
 
 beforeEach(() => {
   try { fs.rmSync(notificationsFilePath(), { force: true }); } catch { /* nothing to clear */ }

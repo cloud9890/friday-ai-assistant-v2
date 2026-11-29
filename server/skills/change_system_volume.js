@@ -30,7 +30,9 @@ export default {
     else if (action === 'volume-set') arg = 'set';
     const scriptPath = path.join(process.cwd(), 'volume.ps1');
     if (!fs.existsSync(scriptPath)) return 'Error: volume control script is missing on the server.';
-    runPowerShellScript(scriptPath, [arg, String(Number(args.amount) || 10)]);
-    return `System volume adjusted (${action}${args.amount !== undefined ? ` ${args.amount}` : ''}).`;
+    const rawAmount = args.amount !== undefined ? Number(args.amount) : NaN;
+    const amount = Number.isFinite(rawAmount) ? Math.max(0, Math.min(100, Math.round(rawAmount))) : 10;
+    runPowerShellScript(scriptPath, [arg, String(amount)]);
+    return `System volume adjusted (${action}${args.amount !== undefined ? ` ${amount}` : ''}).`;
   }
 };

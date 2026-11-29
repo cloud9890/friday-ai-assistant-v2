@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 
-export const homeDir = os.homedir();
+export const homeDir = process.env.FRIDAY_HOME_DIR ? path.resolve(process.env.FRIDAY_HOME_DIR) : os.homedir();
 // Support both standard Desktop and OneDrive Desktop paths
 export let desktopDir = path.join(homeDir, 'Desktop');
 if (!fs.existsSync(desktopDir) && fs.existsSync(path.join(homeDir, 'OneDrive', 'Desktop'))) {

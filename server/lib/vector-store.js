@@ -59,7 +59,7 @@ export function loadManifest() {
 
 function writeAtomic(file, contents) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, contents, 'utf8');
   fs.renameSync(tmp, file);
 }
@@ -193,9 +193,14 @@ export async function indexFiles({ files, embedder, readText, removeRoot = null,
     const hash = hashText(text);
     if (!embedderChanged && prior && prior.hash === hash) {
       // Same content (touched or copied): refresh the stat without re-embedding.
-      prior.mtimeMs = Number(file.mtimeMs) || 0;
-      prior.size = Number(file.size) || 0;
-      saveManifest(manifest);
+      // Reload from disk so earlier indexSource() calls in this batch are never
+      // clobbered by the pre-loop manifest snapshot.
+      const current = loadManifest();
+      if (current.sources[absPath]) {
+        current.sources[absPath].mtimeMs = Number(file.mtimeMs) || 0;
+        current.sources[absPath].size = Number(file.size) || 0;
+        saveManifest(current);
+      }
       unchanged++;
       continue;
     }
@@ -265,7 +270,7 @@ export function stats() {
     embedder: manifest.embedder ? manifest.embedder.id : null,
     sources: entries.length,
     chunks: entries.reduce((n, e) => n + (Number(e.chunks) || 0), 0),
-    lastIndexed: entries.reduce((latest, e) => (e.indexedAt > latest ? e.indexedAt : latest), manifest.updatedAt || null),
+    lastIndexed: entries.reduce((latest, e) => (!latest || (e.indexedAt && e.indexedAt > latest) ? e.indexedAt : latest), manifest.updatedAt || null),
     updatedAt: manifest.updatedAt || null,
     top: entries
       .slice()

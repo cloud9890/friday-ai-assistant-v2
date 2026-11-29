@@ -12,23 +12,16 @@
    Scope: this is defence-in-depth on top of the origin guard. It does NOT by
    itself stop a local non-browser process (a request with no Origin header is
    indistinguishable from a same-origin navigation and is allowed), which could
-   already read .env directly — see HANDOFF.md C3.
+   already read .env directly — see SECURITY.md.
    ========================================================================== */
 
-import { createAuth, SESSION_COOKIE } from './authentication.js';
+import { createAuth, inspectPath, isApiPath, SESSION_COOKIE } from './authentication.js';
 
 /** One session authority for the whole dev/preview server (ESM module cache). */
 export const auth = createAuth();
 
 /** Explicit session bootstrap endpoint. */
 export const SESSION_PATH = '/api/auth/session';
-
-/** Path of a connect request, with the query string stripped. */
-function pathOf(req) {
-  const raw = String(req.url || '');
-  const q = raw.indexOf('?');
-  return q === -1 ? raw : raw.slice(0, q);
-}
 
 function reject(res, status, code, error) {
   res.statusCode = status;
@@ -59,8 +52,7 @@ export function installApiAuth(server) {
   //     Non-/api requests only (assets + the SPA document); /api/* is gated
   //     below. Once the browser holds a valid cookie this is a no-op.
   server.middlewares.use((req, res, next) => {
-    const p = pathOf(req);
-    if (!p.startsWith('/api/') && !auth.isSessionValid(req) && auth.isSameOriginBrowser(req)) {
+    if (!isApiPath(req) && !auth.isSessionValid(req) && auth.isSameOriginBrowser(req)) {
       auth.issueCookie(res);
     }
     next();
@@ -68,7 +60,8 @@ export function installApiAuth(server) {
 
   // (2) Explicit bootstrap endpoint.
   server.middlewares.use((req, res, next) => {
-    if (pathOf(req) !== SESSION_PATH) return next();
+    const { raw, isCanonical } = inspectPath(req);
+    if (!isCanonical || raw !== SESSION_PATH) return next();
     return handleSession(req, res);
   });
 

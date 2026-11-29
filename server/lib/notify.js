@@ -11,6 +11,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { execFile } from 'child_process';
 
 const NOTIFY_FILE = path.join(process.cwd(), 'data', 'notifications.json');
@@ -45,7 +46,7 @@ function load() {
 function persist(store) {
   try {
     fs.mkdirSync(path.dirname(NOTIFY_FILE), { recursive: true });
-    const tmp = NOTIFY_FILE + '.tmp';
+    const tmp = `${NOTIFY_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
     fs.renameSync(tmp, NOTIFY_FILE);
     return true;

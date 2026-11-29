@@ -31,14 +31,15 @@ export async function runScheduledTask(job, { deliver = notify } = {}) {
   const hints = policyHints(skill, args);
   const decision = authorize({ tool: skill, args, actor: 'scheduler', ...hints });
 
-  if (decision.decision !== 'allow' || decision.confirmation !== 'none') {
-    const why = decision.reason || 'it would need approval';
+  if (decision.decision !== 'allow' || decision.confirmation !== 'none' || decision.meta?.schedulable !== true) {
+    const why = decision.reason
+      || (decision.meta?.schedulable !== true ? `${skill} cannot be run unattended on a schedule` : 'it would need approval');
     await say('F.R.I.D.A.Y. TASK SKIPPED', `I did not run the scheduled ${skill} — ${why}.`);
     return { status: 'skipped', skill, summary: why };
   }
 
   try {
-    const result = await executeSkill(skill, args, hints, {});
+    const result = await executeSkill(skill, decision.clean || args, hints, {});
     const summary = String(result ?? '').replace(/\s+/g, ' ').trim().slice(0, SUMMARY_CHARS);
     await say(`F.R.I.D.A.Y. TASK — ${skill}`, summary || 'Done.');
     return { status: 'done', skill, summary };

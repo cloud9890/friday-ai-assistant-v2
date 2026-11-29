@@ -39,14 +39,16 @@ function resolveAgentUrl(raw) {
 
 /**
  * Redirects are revalidated: a trusted link must not hand the agent off to a
- * blocked destination after the initial check.
+ * blocked destination after the initial check. When blocked, blank the page so
+ * a subsequent getDOM/screenshot cannot read the disallowed destination either.
  */
-function checkLandedUrl(page) {
+async function checkLandedUrl(page) {
   try {
     const landed = page.url();
     if (!landed || landed === 'about:blank') return { ok: true };
     const check = checkUrlForAgent(landed);
     if (!check.ok) {
+      try { await page.goto('about:blank'); } catch { /* best effort */ }
       return { ok: false, error: `Navigation landed on a blocked destination: ${landed} (${check.reason})` };
     }
   } catch {
@@ -95,8 +97,8 @@ function buildObservation(before, snap, newTabs, blockedPopups = []) {
   return lines.join('\n');
 }
 
-async function attachSnapshot(result, page, opts, before = null, newTabs = [], blockedPopups = []) {
-  const snap = await snapshotDOMWithRetry(page, opts);
+async function attachSnapshotWith(snapshotFn, result, page, opts, before = null, newTabs = [], blockedPopups = []) {
+  const snap = await snapshotFn(page, opts);
   result.dom = snap.markdown;
   result.markdown = snap.markdown;
   result.elements = snap.elements;
@@ -107,11 +109,28 @@ async function attachSnapshot(result, page, opts, before = null, newTabs = [], b
   return result;
 }
 
-export async function handleWebAgent(body = {}) {
+export async function handleWebAgent(body = {}, deps = {}) {
   const action = typeof body.action === 'string' ? body.action.trim() : '';
   if (!action) return { success: false, error: 'Missing "action".' };
 
-  const session = getSession();
+  const session = deps.session || getSession();
+  const visionFn = deps.runVisionAnalysis || runVisionAnalysis;
+  const snapshotFn = deps.snapshotDOMWithRetry || snapshotDOMWithRetry;
+  const screenshotFn = deps.captureScreenshot || captureScreenshot;
+  const act = {
+    navigateTo: deps.navigateTo || navigateTo,
+    goBack: deps.goBack || goBack,
+    goForward: deps.goForward || goForward,
+    reloadPage: deps.reloadPage || reloadPage,
+    clickElement: deps.clickElement || clickElement,
+    clickAt: deps.clickAt || clickAt,
+    typeInto: deps.typeInto || typeInto,
+    pressKeys: deps.pressKeys || pressKeys,
+    selectOption: deps.selectOption || selectOption,
+    hoverElement: deps.hoverElement || hoverElement,
+    scrollPage: deps.scrollPage || scrollPage
+  };
+
   let tab;
   try {
     tab = session.getTab(body.tabId) || await session.ensureActivePage();
@@ -135,101 +154,116 @@ export async function handleWebAgent(body = {}) {
           return { success: false, action, error: resolved.error };
         }
         before = await pageFacts(page);
-        const nav = await navigateTo(page, resolved.url);
+        const nav = await act.navigateTo(page, resolved.url);
         if (!nav.ok) return { success: false, action, error: nav.error };
-        const landed = checkLandedUrl(page);
+        const landed = await checkLandedUrl(page);
         if (!landed.ok) return { success: false, action, error: landed.error };
         break;
       }
       case 'reload': {
         before = await pageFacts(page);
-        const r = await reloadPage(page);
+        const r = await act.reloadPage(page);
         if (!r.ok) return { success: false, action, error: r.error };
+        const landed = await checkLandedUrl(page);
+        if (!landed.ok) return { success: false, action, error: landed.error };
         break;
       }
       case 'back': {
         before = await pageFacts(page);
-        const r = await goBack(page);
+        const r = await act.goBack(page);
         if (!r.ok) return { success: false, action, error: r.error };
-        const landed = checkLandedUrl(page);
+        const landed = await checkLandedUrl(page);
         if (!landed.ok) return { success: false, action, error: landed.error };
         break;
       }
       case 'forward': {
         before = await pageFacts(page);
-        const r = await goForward(page);
+        const r = await act.goForward(page);
         if (!r.ok) return { success: false, action, error: r.error };
-        const landed = checkLandedUrl(page);
+        const landed = await checkLandedUrl(page);
         if (!landed.ok) return { success: false, action, error: landed.error };
         break;
       }
       case 'click': {
         before = await pageFacts(page);
-        const r = await clickElement(page, body.elementId);
+        const r = await act.clickElement(page, body.elementId);
         if (!r.ok) return { success: false, action, error: r.error };
-        const landed = checkLandedUrl(page);
+        const landed = await checkLandedUrl(page);
         if (!landed.ok) return { success: false, action, error: landed.error };
         newTabs = await session.adoptPopups();
         break;
       }
       case 'clickAt': {
         before = await pageFacts(page);
-        const r = await clickAt(page, body.x, body.y);
+        const r = await act.clickAt(page, body.x, body.y);
         if (!r.ok) return { success: false, action, error: r.error };
         result.clickAt = { x: r.x, y: r.y };
-        const landed = checkLandedUrl(page);
+        const landed = await checkLandedUrl(page);
         if (!landed.ok) return { success: false, action, error: landed.error };
         newTabs = await session.adoptPopups();
         break;
       }
       case 'type': {
         before = await pageFacts(page);
-        const r = await typeInto(page, body.elementId, body.text, { submit: Boolean(body.submit) });
+        const r = await act.typeInto(page, body.elementId, body.text, { submit: Boolean(body.submit) });
         if (!r.ok) return { success: false, action, error: r.error };
+        const landed = await checkLandedUrl(page);
+        if (!landed.ok) return { success: false, action, error: landed.error };
         if (body.submit) newTabs = await session.adoptPopups();
         break;
       }
       case 'keypress': {
         before = await pageFacts(page);
-        const r = await pressKeys(page, body.keys);
+        const r = await act.pressKeys(page, body.keys);
         if (!r.ok) return { success: false, action, error: r.error };
+        const landed = await checkLandedUrl(page);
+        if (!landed.ok) return { success: false, action, error: landed.error };
         newTabs = await session.adoptPopups();
         break;
       }
       case 'select': {
         before = await pageFacts(page);
-        const r = await selectOption(page, body.elementId, body.value);
+        const r = await act.selectOption(page, body.elementId, body.value);
         if (!r.ok) return { success: false, action, error: r.error };
         break;
       }
       case 'hover': {
         before = await pageFacts(page);
-        const r = await hoverElement(page, body.elementId);
+        const r = await act.hoverElement(page, body.elementId);
         if (!r.ok) return { success: false, action, error: r.error };
         break;
       }
       case 'scroll': {
         before = await pageFacts(page);
-        const r = await scrollPage(page, body.direction, body.elementId || null);
+        const r = await act.scrollPage(page, body.direction, body.elementId || null);
         if (!r.ok) return { success: false, action, error: r.error };
         break;
       }
       case 'wait': {
         await sleep(clampInt(body.ms, 2000, 0, WAIT_MAX));
+        const landed = await checkLandedUrl(page);
+        if (!landed.ok) return { success: false, action, error: landed.error };
         break;
       }
       case 'extract':
       case 'getDOM': {
+        const landed = await checkLandedUrl(page);
+        if (!landed.ok) return { success: false, action, error: landed.error };
         if (action === 'extract') opts.mode = 'readable';
         break;
       }
       case 'screenshot': {
-        const dataUrl = await captureScreenshot(page, { fullPage: Boolean(body.fullPage) });
+        const landed = await checkLandedUrl(page);
+        if (!landed.ok) return { success: false, action, error: landed.error };
+        const dataUrl = await screenshotFn(page, { fullPage: Boolean(body.fullPage) });
         result.screenshot = dataUrl;
         result.screenshotBytes = dataUrl.length;
-        if (typeof body.prompt === 'string' && body.prompt.trim()) {
+        const visionPrompt = (typeof body.prompt === 'string' && body.prompt.trim())
+          ? body.prompt.trim()
+          : (typeof body.query === 'string' && body.query.trim() ? body.query.trim() : '');
+        if (visionPrompt) {
           try {
-            const vdata = await runVisionAnalysis({ image_url: dataUrl, text: body.prompt, system_prompt: SYSTEM_PROMPT });
+            const vdata = await visionFn({ image_url: dataUrl, text: visionPrompt, system_prompt: SYSTEM_PROMPT });
             result.analysis = vdata.choices?.[0]?.message?.content || '';
           } catch (e) {
             result.analysisError = e.message;
@@ -241,12 +275,17 @@ export async function handleWebAgent(body = {}) {
         const resolved = resolveAgentUrl(body.url);
         if (!resolved.ok) return { success: false, action, error: resolved.error };
         const nt = await session.newTab(resolved.url);
+        const landed = await checkLandedUrl(nt.page);
+        if (!landed.ok) {
+          try { await session.closeTab(nt.id); } catch { /* best effort */ }
+          return { success: false, action, error: landed.error };
+        }
         result.tabId = nt.id;
-        await attachSnapshot(result, nt.page, { mode: validateMode(body.mode), maxChars: clampInt(body.maxChars, 8000, 500, 20000) });
+        await attachSnapshotWith(snapshotFn, result, nt.page, { mode: validateMode(body.mode), maxChars: clampInt(body.maxChars, 8000, 500, 20000) });
         return result;
       }
       case 'closeTab': {
-        session.closeTab(tab.id);
+        await session.closeTab(tab.id);
         result.dom = '';
         break;
       }
@@ -270,15 +309,15 @@ export async function handleWebAgent(body = {}) {
       const next = session.getTab(session.activeTabId) || tab;
       // An adopted popup is unverified until now: re-check where it landed
       // before its DOM is handed to the model (H2).
-      const landedPopup = checkLandedUrl(next.page);
+      const landedPopup = await checkLandedUrl(next.page);
       if (!landedPopup.ok) {
         try { await session.closeTab(next.id); } catch { /* best effort */ }
         return { success: false, action, error: landedPopup.error };
       }
       result.tabId = next.id;
-      await attachSnapshot(result, next.page, opts, before, newTabs, blockedPopups);
+      await attachSnapshotWith(snapshotFn, result, next.page, opts, before, newTabs, blockedPopups);
     } else {
-      await attachSnapshot(result, page, opts, before, [], blockedPopups);
+      await attachSnapshotWith(snapshotFn, result, page, opts, before, [], blockedPopups);
     }
   }
   return result;

@@ -97,7 +97,7 @@ function checkPermission(permission, args, tool) {
         if (step.type === 'app') {
           const app = resolveApp(step.target);
           if (!app.ok) return { reason: `macro app step: ${app.reason}` };
-          if (app.target && SENSITIVE_EXECUTABLES.has(String(app.target).toLowerCase())) {
+          if (app.sensitive || (app.target && SENSITIVE_EXECUTABLES.has(String(app.target).toLowerCase()))) {
             return { reason: `macro cannot launch ${app.target}` };
           }
         } else if (step.type === 'url') {
@@ -120,10 +120,11 @@ function checkPermission(permission, args, tool) {
         const file = checkFileName(args.__fileName);
         if (!file.ok) return { reason: file.reason };
       }
-      if (args.__targetPath !== undefined) {
-        const dest = checkWritePath(args.__targetPath);
-        if (!dest.ok) return { reason: dest.reason };
+      if (args.__targetPath === undefined) {
+        return { reason: 'write destination path was not resolved (fail closed)' };
       }
+      const dest = checkWritePath(args.__targetPath);
+      if (!dest.ok) return { reason: dest.reason };
       return null;
     }
 
@@ -134,11 +135,16 @@ function checkPermission(permission, args, tool) {
         const file = checkFileName(args.__fileName);
         if (!file.ok) return { reason: file.reason };
       }
-      if (args.__targetPath !== undefined) {
+      const hasTarget = args.__targetPath !== undefined;
+      const hasDirs = Array.isArray(args.__readDirs) && args.__readDirs.length > 0;
+      if (!hasTarget && !hasDirs) {
+        return { reason: 'read path was not resolved (fail closed)' };
+      }
+      if (hasTarget) {
         const target = checkReadPath(args.__targetPath);
         if (!target.ok) return { reason: target.reason };
       }
-      if (Array.isArray(args.__readDirs)) {
+      if (hasDirs) {
         for (const dir of args.__readDirs) {
           const check = checkReadPath(dir);
           if (!check.ok) return { reason: check.reason };
@@ -156,11 +162,16 @@ function checkPermission(permission, args, tool) {
         const file = checkFileName(args.__fileName);
         if (!file.ok) return { reason: file.reason };
       }
-      if (args.__targetPath !== undefined) {
+      const hasTarget = args.__targetPath !== undefined;
+      const hasDirs = Array.isArray(args.__readDirs) && args.__readDirs.length > 0;
+      if (tool !== 'search_knowledge' && !hasTarget && !hasDirs) {
+        return { reason: 'index path was not resolved (fail closed)' };
+      }
+      if (hasTarget) {
         const target = checkIndexPath(args.__targetPath);
         if (!target.ok) return { reason: target.reason };
       }
-      if (Array.isArray(args.__readDirs)) {
+      if (hasDirs) {
         for (const dir of args.__readDirs) {
           const check = checkIndexPath(dir);
           if (!check.ok) return { reason: check.reason };
@@ -186,10 +197,15 @@ function checkPermission(permission, args, tool) {
     }
 
     case PERMISSION.DELETE_FILES: {
-      if (args.__targetPath !== undefined) {
-        const dest = checkDeletePath(args.__targetPath);
-        if (!dest.ok) return { reason: dest.reason };
+      if (args.__fileName !== undefined) {
+        const file = checkFileName(args.__fileName);
+        if (!file.ok) return { reason: file.reason };
       }
+      if (args.__targetPath === undefined) {
+        return { reason: 'delete target path was not resolved (fail closed)' };
+      }
+      const dest = checkDeletePath(args.__targetPath);
+      if (!dest.ok) return { reason: dest.reason };
       return null;
     }
 
@@ -320,7 +336,7 @@ export function authorize(request = {}) {
   const args = { ...(request.args || {}) };
 
   // Internal hints travel alongside args but are not part of the tool schema.
-  for (const key of ['__fileName', '__targetPath', '__readDirs', '__moves', '__schedule', '__viaAgent']) {
+  for (const key of ['__fileName', '__targetPath', '__readDirs', '__moves', '__schedule', '__viaAgent', '__policyError']) {
     if (request[key] !== undefined) args[key] = request[key];
   }
 
@@ -335,7 +351,7 @@ export function authorize(request = {}) {
       decision: result.decision,
       reason: result.reason,
       target: args.__targetPath || args.appName || args.url || args.query || args.command || null,
-      outcome: 'authorized',
+      outcome: result.decision === DECISION.ALLOW ? 'authorized' : 'denied',
       durationMs: Date.now() - started,
       taskId
     });
@@ -366,6 +382,11 @@ export function authorize(request = {}) {
     return finish(fail(shape.reason));
   }
   args.__clean = shape.clean;
+
+  // 3.5 Explicit hint-resolution failure from policyHints() fails closed.
+  if (typeof args.__policyError === 'string' && args.__policyError.trim()) {
+    return finish(fail(args.__policyError.trim()));
+  }
 
   // 4. Permission-specific policy.
   for (const permission of meta.permissions) {

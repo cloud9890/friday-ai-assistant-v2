@@ -101,17 +101,24 @@ the model can *request* an action, but only the kernel *authorises* it. Every
 capability is a **skill file** (`server/skills/`) that declares its own risk,
 permissions and policy hints — the registry generates the permission table, so
 ungated capabilities cannot exist. Filesystem access is limited to
-Desktop/Documents with traversal, UNC and sensitive-location rejection; only
-vetted applications can be launched; the web agent may only visit public
-http(s) hosts (SSRF-protected); every decision is appended to
-`data/audit.jsonl`; and `/api/*` rejects non-local Host headers and
-cross-site Origins. Every `/api/*` request (other than the liveness route)
-also requires a local session cookie — an HttpOnly, `SameSite=Strict`
-`friday_sid` token issued to the same-origin UI when it loads. Deletion
-requires an explicit user confirmation in the UI
-before it executes, and proactive reminders are time-certified by the same
-kernel (`schedule:write`: an ISO timestamp or a bounded delay, never a past
-time). Policy regression tests: `npm test`.
+Desktop/Documents with symlink, traversal, UNC, ADS, `.env*`, and sensitive-location
+rejection; only vetted applications can be launched; `run_command` executes with
+`shell: false` and a strict verb/flag policy; the web agent blocks SSRF,
+cloud metadata, FRIDAY's own UI ports, and sensitive auth/banking hosts; every
+decision is appended to `data/audit.jsonl`; and `/api/*` enforces same-origin
+loopback host checks plus an HttpOnly `SameSite=Strict` `friday_sid` session
+cookie. See [`SECURITY.md`](./SECURITY.md) for the full security architecture
+and run `npm test` for the security regression suite.
+
+## Platform notes
+
+- **Windows 10/11** — full feature set, including native Windows UI Automation
+  (`control_desktop_app`), volume/media controls, desktop app launching,
+  `zip_folder`, `convert_image`, and Windows toast notifications.
+- **macOS / Linux** — AI chat, streaming agent loop, memory, RAG knowledge
+  base, Puppeteer web agent, filesystem skills, web search, and HUD telemetry
+  all run natively; Windows-only desktop/media skills return clear unsupported
+  messages rather than crashing.
 
 ## Setup
 
@@ -166,13 +173,18 @@ npm run preview
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/agent` | POST | Agentic turn: model reasoning + kernel-gated tool execution |
-| `/api/chat` | POST | Plain chat completion (cloud / Ollama) |
-| `/api/tts` | POST | ElevenLabs speech audio (audio/mpeg) |
+| `/api/auth/session` | POST | Issues the `HttpOnly`, `SameSite=Strict` `friday_sid` session cookie |
 | `/api/health` | GET | Provider status; also used to measure link latency |
+| `/api/agent` | POST | Agentic turn: model reasoning + kernel-gated tool execution (SSE stream) |
+| `/api/chat` | POST | Plain chat completion (OpenRouter / Groq / Ollama) |
+| `/api/tts` | POST | ElevenLabs speech audio (`audio/mpeg`) |
+| `/api/stt` | POST | Server-side Groq Whisper speech transcription |
 | `/api/memory` | GET | Long-term memory snapshot for the HUD card |
-| `/api/tasks` | GET | Pending reminders for the HUD schedule card |
+| `/api/tasks` | GET | Pending reminders/tasks for the HUD schedule card |
 | `/api/notifications` | GET | Proactive alerts newer than `?since=<id>` (no `since` = seed only) |
+| `/api/knowledge/stats` | GET | Indexed knowledge base file/chunk count and status |
+| `/api/knowledge/index` | POST | Kernel-gated folder indexing into the local vector store |
+| `/api/knowledge/search` | POST | Kernel-gated hybrid semantic + lexical knowledge search |
 
 ## Project layout
 
@@ -182,21 +194,24 @@ style.css               HUD styling & animations
 app.js                  Core controller (agent client, voice, screen share)
 ui-manager.js           Chat / voice-status / confirmation rendering
 sound-fx.js             Web Audio SFX synthesizer
-vite-plugin-ai.js       Same-origin AI/TTS proxy (keys never reach the client)
-vite-plugin-agent.js    /api/agent — kernel-gated, SSE-streaming agent endpoint
-js/ai-client.js         Browser client for the proxy + streaming agent
-js/voice.js             Always-on wake word engine (STT + TTS + barge-in)
+SECURITY.md             Security architecture and threat model
+vite-plugin-ai.js       Same-origin AI/TTS/STT proxy (keys never reach the client)
+vite-plugin-agent.js    /api/agent, memory, tasks, notifications & knowledge routes
+js/ai-client.js         Browser client (session auth, SSE streaming, retries)
+js/voice.js             Always-on wake word engine (Web Speech / server STT + TTS + barge-in)
 js/screen.js            Screen-share frame capture for vision
 js/visualizer.js        Arc reactor + spectrum canvas
 js/telemetry.js         Real browser metrics
 js/diagnostics.js       Real full-diagnostic runner
 js/directives.js        Task log (localStorage persistence)
-server/skills/          One file per capability — the plugin registry
-server/agent/           ReAct loop, streaming, system prompt
-server/security/        Policy kernel, path/network/app policies, audit trail
+server/middleware/      Localhost host/origin guard & session-cookie auth
+server/skills/          35 self-contained skills + plugin registry
+server/agent/           ReAct loop, confirmation pause/resume, system prompt
+server/security/        Policy kernel, path/network/app/command policies, audit trail
 server/memory/          Persistent long-term memory (facts + episodes)
 server/web-agent/       Puppeteer browser automation engine
-server/lib/             Providers (cloud/Ollama), app launcher, docx writer,
-                        paths, scheduler (proactive jobs), notifier (toasts)
-test/                   Policy, registry and memory regression tests (npm test)
+server/desktop-agent/   Windows UI Automation & window capture PowerShell bridge
+server/lib/             Providers, HTTP utils, safe-fetch, embeddings, vector store,
+                        app launcher, docx writer, paths, scheduler, notifier
+test/                   Security, agent, web-agent, skill & lib regression tests (npm test)
 ```

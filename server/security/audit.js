@@ -79,9 +79,14 @@ export function hashTarget(value) {
   return `sha256:${digest}`;
 }
 
-function ensureDir() {
+function currentAuditFile() {
+  return process.env.FRIDAY_AUDIT_LOG ? path.resolve(process.env.FRIDAY_AUDIT_LOG) : AUDIT_FILE;
+}
+
+function ensureDir(file) {
   try {
-    if (!fs.existsSync(AUDIT_DIR)) fs.mkdirSync(AUDIT_DIR, { recursive: true });
+    const dir = path.dirname(file);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     return true;
   } catch {
     return false;
@@ -100,7 +105,8 @@ function ensureDir() {
  */
 export function auditEvent(event = {}) {
   try {
-    if (!ensureDir()) {
+    const file = currentAuditFile();
+    if (!ensureDir(file)) {
       console.log('⚠ F.R.I.D.A.Y. audit: cannot create data/ directory');
       return;
     }
@@ -117,12 +123,12 @@ export function auditEvent(event = {}) {
       durationMs: typeof event.durationMs === 'number' ? event.durationMs : null,
       taskId: event.taskId || null
     });
-    fs.appendFileSync(AUDIT_FILE, line + '\n', 'utf8');
+    fs.appendFileSync(file, line + '\n', 'utf8');
   } catch (e) {
     console.log('⚠ F.R.I.D.A.Y. audit write skipped:', e.message);
   }
 }
 
 export function auditFilePath() {
-  return AUDIT_FILE;
+  return currentAuditFile();
 }

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { redact, hashTarget, auditFilePath } from '../../server/security/audit.js';
 
 test('credential-looking keys are redacted at any depth', () => {
@@ -50,7 +51,8 @@ test('redaction never throws on hostile shapes (circular references)', () => {
 
 test('the audit file lives under data/ and is gitignored', () => {
   assert.match(auditFilePath().replace(/\\/g, '/'), /\/data\/audit\.jsonl$/);
-  const ignore = fs.readFileSync('C:/Users/YASH/friday-ai-assistant/.gitignore', 'utf8');
+  const gitignorePath = path.resolve(import.meta.dirname, '../../.gitignore');
+  const ignore = fs.readFileSync(gitignorePath, 'utf8');
   assert.match(ignore, /^data\/$/m);
 });
 

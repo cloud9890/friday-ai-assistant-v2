@@ -9,7 +9,7 @@
    Residual gap (documented, not hidden): a hostname can still resolve to a
    private address *after* it has been checked (DNS rebinding / TOCTOU), since
    the DNS lookup happens inside fetch. Closing that needs a pinned-IP
-   dispatcher (undici Agent with a custom lookup); tracked in HANDOFF §4 H1.
+   dispatcher (undici Agent with a custom lookup); tracked in SECURITY.md.
    ========================================================================== */
 
 import { checkUrl } from '../security/network-policy.js';

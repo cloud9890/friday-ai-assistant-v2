@@ -43,7 +43,7 @@ test('no capability is declared with the blocked risk (nothing ships pre-blocked
 
 test('every guarded endpoint maps to a real capability', () => {
   const mapped = Object.entries(ENDPOINT_TO_TOOL);
-  assert.ok(mapped.length >= 11);
+  assert.ok(mapped.length >= 2);
   for (const [endpoint, tool] of mapped) {
     assert.ok(endpoint.startsWith('/api/'), `${endpoint} is not an API path`);
     assert.ok(TOOL_SECURITY[tool], `${endpoint} maps to unknown capability ${tool}`);
@@ -70,11 +70,20 @@ test('validateInput keeps declared fields and drops everything else', () => {
   assert.equal('evil' in res.clean, false);
 });
 
-test('validateInput rejects wrong types (so the model cannot smuggle objects)', () => {
+test('validateInput rejects wrong types, non-finite numbers, and invalid enum/required descriptors', () => {
   assert.equal(validateInput({ appName: 'string' }, { appName: { evil: true } }).ok, false);
   assert.equal(validateInput({ amount: 'number' }, { amount: '50' }).ok, false);
+  assert.equal(validateInput({ amount: 'number' }, { amount: NaN }).ok, false);
+  assert.equal(validateInput({ amount: 'number' }, { amount: Infinity }).ok, false);
+  assert.equal(validateInput({ flag: 'boolean' }, { flag: 'true' }).ok, false);
+  assert.equal(validateInput({ flag: 'boolean' }, { flag: true }).ok, true);
+  assert.equal(validateInput({ opts: 'object' }, { opts: ['not-obj'] }).ok, false);
+  assert.equal(validateInput({ opts: 'object' }, { opts: { a: 1 } }).ok, true);
   assert.equal(validateInput({ steps: 'array' }, { steps: 'open calc' }).ok, false);
   assert.equal(validateInput({ amount: 'number' }, { amount: 50 }).ok, true);
+  assert.equal(validateInput({ parent: { type: 'string', enum: ['desktop', 'documents'], required: true } }, {}).ok, false);
+  assert.equal(validateInput({ parent: { type: 'string', enum: ['desktop', 'documents'] } }, { parent: 'downloads' }).ok, false);
+  assert.equal(validateInput({ parent: { type: 'string', enum: ['desktop', 'documents'] } }, { parent: 'desktop' }).ok, true);
 });
 
 test('validateInput tolerates missing optional fields and junk args', () => {

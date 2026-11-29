@@ -34,7 +34,9 @@ export class VoiceEngine {
     this.isSpeaking = false;
     this.voiceOutputEnabled = true;
     this.micPermission = 'prompt';
-    this.sttSupported = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    this.webSpeechSupported = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    this.mediaRecorderSupported = typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+    this.sttSupported = this.webSpeechSupported || this.mediaRecorderSupported;
     this.synthesis = window.speechSynthesis || null;
 
     this.onStatusChangeCallback = null;
@@ -50,10 +52,10 @@ export class VoiceEngine {
     this.restartTimer = null;
     this.manualStop = false;
 
-    // STT mode. 'webspeech' uses SpeechRecognition; repeated 'network' errors
-    // (Google's speech service unreachable) switch us to 'server', which
-    // records the mic locally and transcribes via /api/stt.
-    this.sttMode = 'webspeech';
+    // STT mode. 'webspeech' uses SpeechRecognition; when unavailable or after
+    // repeated 'network' errors, switch to 'server', which records locally and
+    // transcribes via /api/stt.
+    this.sttMode = this.webSpeechSupported ? 'webspeech' : 'server';
     this.networkFailures = 0;
     this.serverSttActive = false;
     this.vadNoiseFloor = 8;
@@ -452,7 +454,14 @@ export class VoiceEngine {
         }
         resolve();
       };
-      audio.play().catch(() => resolve());
+      audio.play().catch(() => {
+        if (token === this.speakToken) {
+          this.isSpeaking = false;
+          this._cleanupAudio();
+          this._emit('ambient');
+        }
+        resolve();
+      });
     });
   }
 

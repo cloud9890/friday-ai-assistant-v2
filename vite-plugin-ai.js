@@ -12,49 +12,13 @@
    ========================================================================== */
 
 import { createProviders, createChat } from './server/lib/providers.js';
+import { sendJson, sendBodyError, readJsonBody, readRawBody } from './server/lib/http-utils.js';
 import { installOriginGuard } from './server/middleware/origin-guard.js';
 import { installApiAuth } from './server/middleware/api-auth.js';
 
 const ELEVENLABS_URL = 'https://api.elevenlabs.io/v1/text-to-speech';
 const GROQ_STT_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
-
-function sendJson(res, statusCode, payload) {
-  res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify(payload));
-}
-
-function readJsonBody(req, limitBytes = 2_000_000) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    req.on('data', (chunk) => {
-      size += chunk.length;
-      if (size > limitBytes) { reject(new Error('Request body too large')); req.destroy(); return; }
-      chunks.push(chunk);
-    });
-    req.on('error', reject);
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8');
-      if (!raw) return resolve({});
-      try { resolve(JSON.parse(raw)); } catch { reject(new Error('Invalid JSON body')); }
-    });
-  });
-}
-
-function readRawBody(req, limitBytes = 12_000_000) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    req.on('data', (chunk) => {
-      size += chunk.length;
-      if (size > limitBytes) { reject(new Error('Request body too large')); req.destroy(); return; }
-      chunks.push(chunk);
-    });
-    req.on('error', reject);
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-  });
-}
+const UPSTREAM_AUDIO_TIMEOUT_MS = 30_000;
 
 export default function fridayAiPlugin(env = {}) {
   const { PROVIDERS, providerOrder, primaryProvider, fallbackProvider } = createProviders(env);
@@ -86,7 +50,7 @@ export default function fridayAiPlugin(env = {}) {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
 
     let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+    try { body = await readJsonBody(req, 2_000_000); } catch (e) { return sendBodyError(res, e); }
 
     const messages = Array.isArray(body.messages) ? body.messages : null;
     if (!messages || messages.length === 0) return sendJson(res, 400, { error: 'messages array required' });
@@ -94,7 +58,10 @@ export default function fridayAiPlugin(env = {}) {
     const max_tokens = Number(body.max_tokens) > 0 ? Math.min(Number(body.max_tokens), 8000) : 800;
     const temperature = Number.isFinite(Number(body.temperature)) ? Number(body.temperature) : 0.6;
 
-    const result = await chat({ messages, max_tokens, temperature });
+    const controller = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) controller.abort(); });
+
+    const result = await chat({ messages, max_tokens, temperature, signal: controller.signal });
     if (!result.ok) return sendJson(res, 502, { error: result.error });
 
     return sendJson(res, 200, {
@@ -109,7 +76,7 @@ export default function fridayAiPlugin(env = {}) {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
 
     let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+    try { body = await readJsonBody(req, 2_000_000); } catch (e) { return sendBodyError(res, e); }
 
     const text = String(body.text || '').slice(0, 2000).trim();
     if (!text) return sendJson(res, 400, { error: 'text required' });
@@ -119,7 +86,8 @@ export default function fridayAiPlugin(env = {}) {
       const upstream = await fetch(`${ELEVENLABS_URL}/${encodeURIComponent(elevenVoice)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'xi-api-key': elevenKey, Accept: 'audio/mpeg' },
-        body: JSON.stringify({ text, model_id: elevenModel })
+        body: JSON.stringify({ text, model_id: elevenModel }),
+        signal: AbortSignal.timeout(UPSTREAM_AUDIO_TIMEOUT_MS)
       });
       if (!upstream.ok) {
         const detail = await upstream.text().catch(() => '');
@@ -140,7 +108,7 @@ export default function fridayAiPlugin(env = {}) {
     if (!sttKey) return sendJson(res, 503, { error: 'GROQ_API_KEY is not configured on the server' });
 
     let audio;
-    try { audio = await readRawBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+    try { audio = await readRawBody(req); } catch (e) { return sendBodyError(res, e); }
     if (!audio.length) return sendJson(res, 400, { error: 'audio body required' });
 
     const mime = (req.headers['content-type'] || 'audio/webm').split(';')[0].trim();
@@ -152,7 +120,8 @@ export default function fridayAiPlugin(env = {}) {
       const upstream = await fetch(GROQ_STT_URL, {
         method: 'POST',
         headers: { Authorization: `Bearer ${sttKey}` },
-        body: form
+        body: form,
+        signal: AbortSignal.timeout(UPSTREAM_AUDIO_TIMEOUT_MS)
       });
       const payload = await upstream.json().catch(() => ({}));
       if (!upstream.ok) {

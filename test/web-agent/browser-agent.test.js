@@ -3,12 +3,24 @@
    dom-reader / actions / session directly — the modules that do the work. */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import puppeteer from 'puppeteer';
 import { BrowserSession } from '../../server/web-agent/session.js';
 import { snapshotDOM } from '../../server/web-agent/dom-reader.js';
 import { clickElement, clickAt, typeInto, scrollPage } from '../../server/web-agent/actions.js';
 
 process.env.WEB_AGENT_HEADLESS = '1'; // headless for tests
+
+const HAS_CHROME = (() => {
+  try {
+    const p = puppeteer.executablePath();
+    return Boolean(p && fs.existsSync(p));
+  } catch {
+    return false;
+  }
+})();
+const skipIfNoChrome = HAS_CHROME ? {} : { skip: 'Chrome binary not installed (PUPPETEER_SKIP_DOWNLOAD=true)' };
 
 const MAIN = `<!DOCTYPE html>
 <html><head><title>Fixture Main</title></head><body>
@@ -43,6 +55,7 @@ let session;
 let page;
 
 before(async () => {
+  if (!HAS_CHROME) return;
   server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(req.url === '/popup' ? POPUP : MAIN);
@@ -57,8 +70,8 @@ before(async () => {
 });
 
 after(async () => {
-  await session.closeAll();
-  await new Promise((r) => server.close(r));
+  if (session) await session.closeAll();
+  if (server) await new Promise((r) => server.close(r));
 });
 
 const idForLabel = (snap, label) => {
@@ -66,7 +79,7 @@ const idForLabel = (snap, label) => {
   return el ? el.id : null;
 };
 
-test('snapshot renders ARIA roles, names, states and values', async () => {
+test('snapshot renders ARIA roles, names, states and values', skipIfNoChrome, async () => {
   const snap = await snapshotDOM(page, { mode: 'interactive' });
   assert.match(snap.markdown, /\[CHECKBOX\] "Dark mode" \[checked\]/);
   assert.match(snap.markdown, /\[SWITCH\] "Notifications"/);
@@ -76,12 +89,12 @@ test('snapshot renders ARIA roles, names, states and values', async () => {
   assert.match(snap.markdown, /\[LINK\] "Open popup"/);
 });
 
-test('same-origin iframe content is rendered', async () => {
+test('same-origin iframe content is rendered', skipIfNoChrome, async () => {
   const snap = await snapshotDOM(page, { mode: 'interactive' });
   assert.ok(snap.markdown.includes('IFRAME-CONTENT-42'), 'iframe body text must appear in the snapshot');
 });
 
-test('element IDs stay stable when the DOM shifts above them', async () => {
+test('element IDs stay stable when the DOM shifts above them', skipIfNoChrome, async () => {
   const snap1 = await snapshotDOM(page, { mode: 'interactive' });
   const victimId = idForLabel(snap1, 'Original victim button');
   const adderId = idForLabel(snap1, 'Add button above');
@@ -104,7 +117,7 @@ test('element IDs stay stable when the DOM shifts above them', async () => {
   assert.equal(new Set(ids).size, ids.length);
 });
 
-test('typeInto clears and types real text into inputs', async () => {
+test('typeInto clears and types real text into inputs', skipIfNoChrome, async () => {
   const snap = await snapshotDOM(page, { mode: 'interactive' });
   const inputId = idForLabel(snap, 'Search');
   assert.ok(inputId);
@@ -114,21 +127,21 @@ test('typeInto clears and types real text into inputs', async () => {
   assert.equal(value, 'hello world');
 });
 
-test('clickAt hits coordinate targets the DOM cannot name', async () => {
+test('clickAt hits coordinate targets the DOM cannot name', skipIfNoChrome, async () => {
   const r = await clickAt(page, 68, 38); // center of the fixed 120x60 button
   assert.ok(r.ok);
   const text = await page.evaluate(() => document.getElementById('fixed').textContent);
   assert.match(text, /^hit 1$/);
 });
 
-test('scroll accepts a direction and an elementId', async () => {
+test('scroll accepts a direction and an elementId', skipIfNoChrome, async () => {
   assert.ok((await scrollPage(page, 'down')).ok);
   const snap = await snapshotDOM(page, { mode: 'interactive' });
   const selId = snap.elements.find((e) => e.kind === 'select').id;
   assert.ok((await scrollPage(page, null, selId)).ok);
 });
 
-test('target=_blank clicks are adopted as tracked tabs with awaited titles', async () => {
+test('target=_blank clicks are adopted as tracked tabs with awaited titles', skipIfNoChrome, async () => {
   const snap = await snapshotDOM(page, { mode: 'interactive' });
   const linkId = idForLabel(snap, 'Open popup');
   assert.ok(linkId);

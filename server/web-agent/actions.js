@@ -18,6 +18,24 @@ const MODIFIER_MAP = { shift: 'Shift', control: 'Control', ctrl: 'Control', alt:
 
 const queryBy = (id) => `[data-agent-id="${id}"]`;
 
+/** Finds a stamped element in the main frame or any accessible child iframe. */
+async function findElementAcrossFrames(page, id) {
+  const selector = queryBy(id);
+  const direct = await page.$(selector);
+  if (direct) return { el: direct, frame: typeof page.mainFrame === 'function' ? page.mainFrame() : page };
+  if (typeof page.frames === 'function') {
+    const main = typeof page.mainFrame === 'function' ? page.mainFrame() : null;
+    for (const frame of page.frames()) {
+      if (frame === main) continue;
+      try {
+        const el = await frame.$(selector);
+        if (el) return { el, frame };
+      } catch { /* detached or inaccessible frame */ }
+    }
+  }
+  return null;
+}
+
 /** domcontentloaded plus a short bounded network-idle probe — never hangs
  *  on SPAs that keep persistent sockets open. */
 async function settleLoad(page) {
@@ -77,9 +95,10 @@ export async function reloadPage(page) {
 
 export async function clickElement(page, elementId) {
   const id = validateElementId(elementId);
-  if (!id) return { ok: false, error: 'Missing elementId for click.' };
-  const el = await page.$(queryBy(id));
-  if (!el) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
+  if (!id) return { ok: false, error: 'Missing or invalid elementId for click.' };
+  const found = await findElementAcrossFrames(page, id);
+  if (!found) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
+  const { el, frame } = found;
   const urlBefore = page.url();
   await scrollIntoView(el);
   // Real mouse click at the element (honours overlays and pointer handlers);
@@ -89,7 +108,7 @@ export async function clickElement(page, elementId) {
   try { await el.click(); }
   catch {
     real = false;
-    await page.evaluate((eid) => {
+    await frame.evaluate((eid) => {
       const target = document.querySelector(`[data-agent-id="${eid}"]`);
       if (target) target.click();
     }, id);
@@ -116,10 +135,11 @@ export async function clickAt(page, x, y) {
 
 export async function typeInto(page, elementId, text, { submit = false } = {}) {
   const id = validateElementId(elementId);
-  if (!id) return { ok: false, error: 'Missing elementId for type.' };
+  if (!id) return { ok: false, error: 'Missing or invalid elementId for type.' };
   if (typeof text !== 'string') return { ok: false, error: 'Missing text for type.' };
-  const el = await page.$(queryBy(id));
-  if (!el) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
+  const found = await findElementAcrossFrames(page, id);
+  if (!found) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
+  const { el } = found;
   await scrollIntoView(el);
   await el.focus();
   // Clear via keyboard (Ctrl+A, Delete) so controlled inputs (React, Vue)
@@ -151,7 +171,14 @@ export async function pressKeys(page, keys) {
   }
   const mainKey = mainParts[mainParts.length - 1] || 'Enter';
   const settle = settleAfterAction(page, 5000);
-  await page.keyboard.press(mainKey, modifiers.length > 0 ? { modifiers } : undefined);
+  for (const mod of modifiers) await page.keyboard.down(mod);
+  try {
+    await page.keyboard.press(mainKey);
+  } finally {
+    for (let i = modifiers.length - 1; i >= 0; i--) {
+      await page.keyboard.up(modifiers[i]);
+    }
+  }
   await settle;
   return { ok: true };
 }
@@ -159,10 +186,10 @@ export async function pressKeys(page, keys) {
 export async function selectOption(page, elementId, value) {
   const id = validateElementId(elementId);
   if (!id || value === undefined || value === null) return { ok: false, error: 'Missing elementId/value for select.' };
-  const el = await page.$(queryBy(id));
-  if (!el) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
+  const found = await findElementAcrossFrames(page, id);
+  if (!found) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
   try {
-    await el.select(String(value));
+    await found.el.select(String(value));
   } catch (e) {
     return { ok: false, error: `Could not select option: ${e.message}` };
   }
@@ -172,11 +199,11 @@ export async function selectOption(page, elementId, value) {
 
 export async function hoverElement(page, elementId) {
   const id = validateElementId(elementId);
-  if (!id) return { ok: false, error: 'Missing elementId for hover.' };
-  const el = await page.$(queryBy(id));
-  if (!el) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
-  await scrollIntoView(el);
-  await el.hover();
+  if (!id) return { ok: false, error: 'Missing or invalid elementId for hover.' };
+  const found = await findElementAcrossFrames(page, id);
+  if (!found) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
+  await scrollIntoView(found.el);
+  await found.el.hover();
   await sleep(400);
   return { ok: true };
 }
@@ -185,9 +212,9 @@ export async function scrollPage(page, direction = 'down', elementId = null) {
   if (elementId) {
     const id = validateElementId(elementId);
     if (!id) return { ok: false, error: 'Invalid elementId for scroll.' };
-    const el = await page.$(queryBy(id));
-    if (!el) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
-    await scrollIntoView(el);
+    const found = await findElementAcrossFrames(page, id);
+    if (!found) return { ok: false, error: `Element ${id} not found. The page may have changed - re-read it with getDOM first.` };
+    await scrollIntoView(found.el);
     await sleep(600);
     return { ok: true };
   }

@@ -2,11 +2,23 @@
    a read-only, allow-listed tool that needs no approval — approved once at
    creation time — and re-authorises it at fire time, skipping rather than
    running anything that would need the user. */
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { authorize } from '../../server/security/kernel.js';
-import { capabilityTable, policyHints } from '../../server/skills/registry.js';
-import { RISK, CONFIRMATION, PERMISSION } from '../../server/security/risk.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-sched-pol-'));
+process.env.FRIDAY_AUDIT_LOG = path.join(auditDir, 'audit.jsonl');
+
+const { authorize } = await import('../../server/security/kernel.js');
+const { capabilityTable, policyHints } = await import('../../server/skills/registry.js');
+const { RISK, CONFIRMATION, PERMISSION } = await import('../../server/security/risk.js');
+
+after(() => {
+  delete process.env.FRIDAY_AUDIT_LOG;
+  fs.rmSync(auditDir, { recursive: true, force: true });
+});
 
 const iso = (ms) => new Date(Date.now() + ms).toISOString();
 

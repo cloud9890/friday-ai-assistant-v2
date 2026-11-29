@@ -35,10 +35,11 @@ export function validateDirection(direction) {
   return ['down', 'up', 'top', 'bottom'].includes(d) ? d : 'down';
 }
 
-/** Validates a web-agent element id (e.g. el-12). */
+/** Validates a web-agent element id (strictly el-<digits> to prevent selector injection). */
 export function validateElementId(id) {
-  if (typeof id !== 'string' || !id.trim()) return null;
-  return id.trim();
+  if (typeof id !== 'string') return null;
+  const clean = id.trim();
+  return /^el-\d+$/.test(clean) ? clean : null;
 }
 
 /** Validates a coordinate pair for clickAt: non-negative finite numbers,

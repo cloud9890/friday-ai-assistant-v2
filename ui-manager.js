@@ -7,7 +7,6 @@
 export class UIManager {
   constructor() {
     this.chatStream = document.getElementById('chatStream');
-    this.btnMic = document.getElementById('btnMic');
     this.voicePulsar = document.getElementById('voicePulsar');
     this.reactorState = document.getElementById('reactorState');
     this.voiceBannerText = document.getElementById('voiceBannerText');
@@ -149,8 +148,6 @@ export class UIManager {
       panel.dataset.voiceState = stateMap[status] || 'ambient';
     }
 
-    const active = status === 'awake' || status === 'speaking' || status === 'thinking' || status === 'awaiting';
-    if (this.btnMic) this.btnMic.classList.toggle('listening', active);
     if (this.voicePulsar) {
       this.voicePulsar.className = 'voice-indicator-pulsar ' + (status === 'awaiting' ? 'listening' : status);
     }

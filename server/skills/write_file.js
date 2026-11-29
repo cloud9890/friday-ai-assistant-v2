@@ -27,7 +27,8 @@ export default {
 
   policyHints(args) {
     const dir = resolveParent(args.parent);
-    return dir ? { __fileName: args.fileName, __targetPath: path.join(dir, String(args.fileName || '')) } : {};
+    if (!dir) return { __policyError: 'parent must be "desktop" or "documents"' };
+    return { __fileName: args.fileName, __targetPath: path.join(dir, String(args.fileName || '')) };
   },
 
   describe(args) {
@@ -36,6 +37,7 @@ export default {
 
   execute(args, ctx, hints) {
     let full = hints.__targetPath;
+    if (!full) return 'Error: write destination was not certified.';
     if (!/\.(txt|md)$/i.test(full)) full += '.txt';
     fs.writeFileSync(full, String(args.content || '').slice(0, MAX_WRITE_CHARS), 'utf8');
     return `Saved ${full}.`;

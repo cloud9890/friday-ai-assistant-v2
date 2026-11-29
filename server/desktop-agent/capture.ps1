@@ -7,7 +7,7 @@
 # data URL of its rectangle.
 # ==========================================================================
 param(
-  [Parameter(Mandatory = $true)][string]$AppName = '',
+  [string]$AppName = '',
   [int]$ProcId = 0,
   [string]$WindowTitle = ''
 )
@@ -32,7 +32,7 @@ function Fail([string]$code, [string]$message) {
 }
 
 # Same shell-window block as uia.ps1 (defence in depth with the engine).
-$SENSITIVE = @('cmd', 'powershell', 'pwsh', 'wscript', 'cscript', 'mshta')
+$SENSITIVE = @('cmd', 'powershell', 'pwsh', 'wscript', 'cscript', 'mshta', 'windowsterminal', 'wt', 'conhost', 'openconsole', 'wsl', 'bash')
 
 $procs = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 })
 if ($ProcId -gt 0) {
@@ -56,6 +56,12 @@ if ($ProcId -gt 0) {
     Fail 'AMBIGUOUS_APP' "several windows match '$AppName': $list. Retry with an exact pid."
   }
   $proc = $hits[0]
+}
+if ($WindowTitle.Trim()) {
+  $wt = $WindowTitle.Trim().ToLower()
+  if (-not ([string]$proc.MainWindowTitle).ToLower().Contains($wt)) {
+    Fail 'APP_NOT_FOUND' "process $($proc.ProcessName) has no window titled like '$WindowTitle' (actual: '$($proc.MainWindowTitle)')"
+  }
 }
 if ($SENSITIVE -contains $proc.ProcessName.ToLower()) {
   Fail 'SENSITIVE_APP' "capturing a $($proc.ProcessName) window is not allowed"

@@ -59,12 +59,22 @@ test('a popup that is still blank is adopted; enforcement happens at read time',
   assert.equal(adopted.length, 1);
 });
 
-test('local pages the user is allowed to drive are adopted', async () => {
-  const local = fakePage('http://localhost:5173/app');
+test('local dev apps the user is allowed to drive are adopted', async () => {
+  const local = fakePage('http://localhost:3000/app');
   const session = sessionWith(local);
 
   const adopted = await session.adoptPopups();
   assert.equal(adopted.length, 1);
+});
+
+test('a popup to FRIDAY own UI port (5173) is refused and closed', async () => {
+  const selfUi = fakePage('http://localhost:5173/app');
+  const session = sessionWith(selfUi);
+
+  const adopted = await session.adoptPopups();
+  assert.deepEqual(adopted, []);
+  assert.equal(selfUi._closed, true);
+  assert.equal(session.takeBlockedPopups().length, 1);
 });
 
 test('an already-tracked page is never adopted twice', async () => {

@@ -1,18 +1,34 @@
-﻿/* Phase 1 (R3/R12): the kernel is the only authority. Fail closed, always. */
-import { test } from 'node:test';
+/* Phase 1 (R3/R12): the kernel is the only authority. Fail closed, always. */
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { authorize, isAllowed, resolveWriteTarget } from '../../server/security/kernel.js';
-import { RISK } from '../../server/security/risk.js';
-import { desktopDir, documentsDir } from '../../server/lib/paths.js';
+
+const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-kernel-audit-'));
+const auditLog = path.join(auditDir, 'audit.jsonl');
+process.env.FRIDAY_AUDIT_LOG = auditLog;
+
+const { authorize, isAllowed, resolveWriteTarget } = await import('../../server/security/kernel.js');
+const { RISK } = await import('../../server/security/risk.js');
+const { desktopDir, documentsDir } = await import('../../server/lib/paths.js');
+
+after(() => {
+  delete process.env.FRIDAY_AUDIT_LOG;
+  fs.rmSync(auditDir, { recursive: true, force: true });
+});
 
 const decisionOf = (req) => authorize(req).decision;
 
-test('an unknown capability is denied â€” FRIDAY never guesses', () => {
+test('an unknown capability is denied — FRIDAY never guesses', () => {
   const res = authorize({ tool: 'arbitrary_shell_command', args: { cmd: 'whoami' } });
   assert.equal(res.decision, 'deny');
   assert.match(res.reason, /unknown capability/i);
   assert.equal(res.risk, RISK.BLOCKED);
+  const lastLine = fs.readFileSync(auditLog, 'utf8').trim().split('\n').pop();
+  const evt = JSON.parse(lastLine);
+  assert.equal(evt.decision, 'deny');
+  assert.equal(evt.outcome, 'denied');
 });
 
 test('a missing tool name is denied, not allowed', () => {

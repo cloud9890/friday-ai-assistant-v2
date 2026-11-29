@@ -58,3 +58,21 @@ test('even with allowPrivate, non-http schemes stay refused', () => {
   assert.equal(checkUrlForAgent('file:///C:/Users/Public').ok, false);
   assert.equal(checkUrlForAgent('javascript:alert(1)').ok, false);
 });
+
+test('trailing-dot FQDNs cannot bypass private/SSRF or blocked-host rules', () => {
+  assert.equal(isPrivateHost('localhost.'), true);
+  assert.equal(isPrivateHost('metadata.google.internal.'), true);
+  assert.equal(isPrivateHost('printer.local.'), true);
+  assert.equal(checkUrl('http://localhost.:5173/api/health').ok, false);
+  assert.equal(checkUrl('http://metadata.google.internal./computeMetadata/v1/').ok, false);
+  assert.equal(checkUrlForAgent('https://accounts.google.com./signin').ok, false);
+});
+
+test('browser agent cannot target FRIDAY own ports, Ollama, or cloud metadata', () => {
+  assert.equal(checkUrlForAgent('http://localhost:5173/').ok, false);
+  assert.equal(checkUrlForAgent('http://127.0.0.1:5173/api/agent').ok, false);
+  assert.equal(checkUrlForAgent('http://[::1]:4173/').ok, false);
+  assert.equal(checkUrlForAgent('http://localhost:11434/api/tags').ok, false);
+  assert.equal(checkUrlForAgent('http://169.254.169.254/latest/meta-data/').ok, false);
+  assert.equal(checkUrlForAgent('http://metadata.google.internal/').ok, false);
+});

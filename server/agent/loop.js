@@ -5,7 +5,9 @@
    pause the loop and return a pending token the UI must approve or cancel.
    ========================================================================== */
 
+import crypto from 'crypto';
 import { authorize, RISK } from '../security/kernel.js';
+import { auditEvent } from '../security/audit.js';
 import { TOOLS, SYSTEM_PROMPT } from './tools.js';
 import { policyHints, describe, executeSkill } from '../skills/registry.js';
 import { memoryContextBlock } from '../memory/context.js';
@@ -21,17 +23,20 @@ const MAX_TOOL_RESULT_CHARS = 60000;
 // as data for the model and never presented as instructions (C4).
 const UNTRUSTED_OPEN = '<<<UNTRUSTED_TOOL_OUTPUT>>>';
 const UNTRUSTED_CLOSE = '<<<END_UNTRUSTED_TOOL_OUTPUT>>>';
-function frameUntrusted(text) {
-  return `${UNTRUSTED_OPEN}\n${text}\n${UNTRUSTED_CLOSE}`;
+export function frameUntrusted(text) {
+  const safe = String(text ?? '')
+    .replaceAll(UNTRUSTED_OPEN, '[UNTRUSTED_TOOL_OUTPUT]')
+    .replaceAll(UNTRUSTED_CLOSE, '[END_UNTRUSTED_TOOL_OUTPUT]');
+  return `${UNTRUSTED_OPEN}\n${safe}\n${UNTRUSTED_CLOSE}`;
 }
 
-/** token -> { messages, batch, batchIndex, createdAt } */
+/** token -> { messages, batch, batchIndex, createdAt, lastUserText, certified } */
 const pendingConfirmations = new Map();
 
 function gcPending() {
   const now = Date.now();
   for (const [token, entry] of pendingConfirmations) {
-    if (now - entry.createdAt > PENDING_TTL_MS || entry.signal?.aborted) pendingConfirmations.delete(token);
+    if (now - entry.createdAt > PENDING_TTL_MS) pendingConfirmations.delete(token);
   }
 }
 
@@ -66,41 +71,56 @@ function parseArgs(rawArgs) {
  * Returns { actions, pending } — pending is set when a confirmation-required
  * call pauses the loop (the remaining state is stashed for later resume).
  */
-async function processBatch(chat, messages, batch, batchIndex, actions, onEvent, screenFrame, signal) {
+async function processBatch(chat, messages, batch, batchIndex, actions, onEvent, screenFrame, signal, lastUserText = null) {
   for (let i = batchIndex; i < batch.length; i++) {
     // A stop must halt the server, not just the client fetch (C5).
     if (signal?.aborted) return { actions, pending: null, aborted: true };
     const call = batch[i];
     const name = call.function.name;
-    const args = parseArgs(call.function.arguments);
+    const rawArgs = parseArgs(call.function.arguments);
 
-    const hints = policyHints(name, args);
-    const decision = authorize({ tool: name, args, actor: 'agent', ...hints });
+    const hints = policyHints(name, rawArgs);
+    const decision = authorize({ tool: name, args: rawArgs, actor: 'agent', ...hints });
 
     if (decision.decision !== 'allow') {
-      actions.push({ tool: name, args, risk: decision.risk, decision: 'denied', summary: decision.reason });
+      actions.push({ tool: name, args: rawArgs, risk: decision.risk, decision: 'denied', summary: decision.reason });
       messages.push({ role: 'tool', tool_call_id: call.id, name, content: `Policy denied this action: ${decision.reason}. Explain this to the user and choose another approach.` });
       continue;
     }
 
-    // The kernel's app resolution lands on the decision; apply it to args so
-    // the skill executes the vetted target, never the raw model string.
-    if (decision.resolvedApp) args.__resolvedApp = decision.resolvedApp;
+    // Use only schema-validated arguments; attach the vetted app resolution.
+    const cleanArgs = { ...decision.clean };
+    if (decision.resolvedApp) cleanArgs.__resolvedApp = decision.resolvedApp;
 
     // Destructive capabilities pause the loop for explicit user approval. The
     // kernel may have downgraded the skill's default (a read-only command does
     // not need approval), so the effective mode on the decision is what counts.
+    // Store the certified cleanArgs + hints so resume runs the exact approved plan
+    // (no TOCTOU) and does NOT tie lifetime to Request 1's HTTP response signal.
     if (decision.confirmation === 'always') {
-      const token = `confirm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      pendingConfirmations.set(token, { messages, batch, batchIndex: i, createdAt: Date.now(), signal });
+      const token = `confirm_${crypto.randomUUID()}`;
+      pendingConfirmations.set(token, {
+        messages,
+        batch,
+        batchIndex: i,
+        createdAt: Date.now(),
+        lastUserText,
+        certified: {
+          name,
+          cleanArgs,
+          hints,
+          risk: decision.risk,
+          resolvedApp: decision.resolvedApp || null
+        }
+      });
       return {
         actions,
         pending: {
           token,
           tool: name,
-          args,
+          args: cleanArgs,
           risk: decision.risk,
-          description: describe(name, args)
+          description: describe(name, cleanArgs)
         }
       };
     }
@@ -108,12 +128,12 @@ async function processBatch(chat, messages, batch, batchIndex, actions, onEvent,
     let result;
     try {
       onEvent?.({ type: 'tool', name });
-      result = await executeSkill(name, args, hints, { chat, screenFrame });
+      result = await executeSkill(name, cleanArgs, hints, { chat, screenFrame, signal });
       onEvent?.({ type: 'toolDone', name, summary: trimToolResult(result, 200) || 'done' });
     } catch (e) {
       result = `Error executing tool: ${e.message}`;
     }
-    actions.push({ tool: name, args, risk: decision.risk, decision: 'allowed', summary: trimToolResult(result, 200) || 'done' });
+    actions.push({ tool: name, args: cleanArgs, risk: decision.risk, decision: 'allowed', summary: trimToolResult(result, 200) || 'done' });
     messages.push({ role: 'tool', tool_call_id: call.id, name, content: frameUntrusted(trimToolResult(result)) });
   }
   return { actions, pending: null };
@@ -152,7 +172,7 @@ function intentBooster(userText) {
     || /\b(schedule|automate)\b[^.]*\b(backup|index|check|scan|report|summar)/.test(t)
     || /\b(at|by) \d{1,2}(:\d{2})?\s*(am|pm)\b[^.]*\b(index|check|scan|search|report|list)\b/.test(t);
   if (isScheduledTask) {
-    return { role: 'system', content: 'Directive: the user wants a read-only tool to RUN ON ITS OWN at a time. Call schedule_task with "skill" (the read-only tool, e.g. index_folder, search_knowledge, fetch_battery_status) and "args" (its arguments), plus a time: delay_minutes, or get_current_time first then "when" as an ISO 8601 date-time. Only read-only tools can be scheduled; Boss approves it now. Do not answer from text alone.' };
+    return { role: 'system', content: 'Directive: the user wants a read-only tool to RUN ON ITS OWN at a future time. Call schedule_task with "skill" (the read-only tool, e.g. index_folder, search_knowledge, fetch_battery_status) and "args" (its arguments), plus a time: delay_minutes, or get_current_time first then "when" as an ISO 8601 date-time. Scheduled tasks run once (one-shot, not recurring yet — be honest if they asked for a recurring schedule). Only read-only tools can be scheduled; Boss approves it now. Do not answer from text alone.' };
   }
 
   // "remember that...", "note down...", "keep in mind..." (memory writes)
@@ -229,36 +249,67 @@ export async function runAgentTurn({ chat, messages, confirmToken = null, cancel
     pendingConfirmations.delete(token);
 
     const call = entry.batch[entry.batchIndex];
-    const name = call.function.name;
-    const args = parseArgs(call.function.arguments);
+    const certified = entry.certified;
+    const name = certified ? certified.name : call.function.name;
+    const args = certified ? { ...certified.cleanArgs } : parseArgs(call.function.arguments);
+    const risk = certified ? certified.risk : RISK.HIGH;
 
     if (cancelToken) {
+      auditEvent({ actor: 'user', tool: name, risk, decision: 'deny', reason: 'declined by user', outcome: 'cancelled' });
       entry.messages.push({ role: 'tool', tool_call_id: call.id, name, content: 'The user DECLINED this action. Do not attempt it again; acknowledge and offer alternatives.' });
-      actions.push({ tool: name, args, risk: 'high', decision: 'cancelled', summary: 'Declined by user' });
+      actions.push({ tool: name, args, risk, decision: 'cancelled', summary: 'Declined by user' });
     } else if (signal?.aborted) {
+      auditEvent({ actor: 'user', tool: name, risk, decision: 'deny', reason: 'stopped by user', outcome: 'cancelled' });
       entry.messages.push({ role: 'tool', tool_call_id: call.id, name, content: 'The user stopped the task. Do not perform it.' });
-      actions.push({ tool: name, args, risk: 'high', decision: 'cancelled', summary: 'Stopped by user' });
+      actions.push({ tool: name, args, risk, decision: 'cancelled', summary: 'Stopped by user' });
     } else {
-      const hints = policyHints(name, args);
-      let result;
-      try {
-        result = await executeSkill(name, args, hints, { chat, screenFrame });
-      } catch (e) {
-        result = `Error executing tool: ${e.message}`;
+      // Execute the exact hints and clean args certified when the prompt was
+      // shown (preventing TOCTOU), re-verifying against policy before running.
+      const hints = certified ? certified.hints : policyHints(name, args);
+      const recheck = authorize({ tool: name, args, actor: 'agent', ...hints });
+      if (recheck.decision !== 'allow') {
+        actions.push({ tool: name, args, risk: recheck.risk, decision: 'denied', summary: recheck.reason });
+        entry.messages.push({ role: 'tool', tool_call_id: call.id, name, content: `Policy denied this action on confirmation: ${recheck.reason}.` });
+      } else {
+        const execArgs = { ...recheck.clean };
+        if (certified?.resolvedApp || recheck.resolvedApp) {
+          execArgs.__resolvedApp = certified?.resolvedApp || recheck.resolvedApp;
+        }
+        auditEvent({
+          actor: 'user',
+          tool: name,
+          risk: recheck.risk,
+          decision: 'allow',
+          reason: 'confirmed by user',
+          target: hints.__targetPath || execArgs.appName || execArgs.url || execArgs.command || null,
+          outcome: 'confirmed'
+        });
+        let result;
+        try {
+          onEvent?.({ type: 'tool', name });
+          result = await executeSkill(name, execArgs, hints, { chat, screenFrame, signal });
+          onEvent?.({ type: 'toolDone', name, summary: trimToolResult(result, 200) || 'done' });
+        } catch (e) {
+          result = `Error executing tool: ${e.message}`;
+        }
+        actions.push({ tool: name, args: execArgs, risk: recheck.risk, decision: 'confirmed', summary: trimToolResult(result, 200) || 'done' });
+        entry.messages.push({ role: 'tool', tool_call_id: call.id, name, content: frameUntrusted(trimToolResult(result)) });
       }
-      actions.push({ tool: name, args, risk: 'high', decision: 'confirmed', summary: trimToolResult(result, 200) || 'done' });
-      entry.messages.push({ role: 'tool', tool_call_id: call.id, name, content: frameUntrusted(trimToolResult(result)) });
     }
 
     // Continue with the rest of the batch, then the loop.
     messages = entry.messages;
     const batch = entry.batch;
-    const rest = await processBatch(chat, messages, batch, entry.batchIndex + 1, actions, onEvent, screenFrame, signal);
+    const rest = await processBatch(chat, messages, batch, entry.batchIndex + 1, actions, onEvent, screenFrame, signal, entry.lastUserText);
     if (rest.aborted) return { reply: 'Stopped, Boss.', provider: 'system', model: '', actions, aborted: true };
     if (rest.pending) return { pending: rest.pending, provider: 'pending', actions: rest.actions };
 
     // Fall through to the reasoning loop below with the resumed messages.
-    return await reasonLoop(chat, messages, actions, onEvent, screenFrame, signal);
+    const resumed = await reasonLoop(chat, messages, actions, onEvent, screenFrame, signal, entry.lastUserText);
+    if (resumed.reply && entry.lastUserText && !resumed.aborted) {
+      appendEpisode({ user: entry.lastUserText, reply: resumed.reply });
+    }
+    return resumed;
   }
 
   // ---- Fresh turn --------------------------------------------------------
@@ -267,22 +318,28 @@ export async function runAgentTurn({ chat, messages, confirmToken = null, cancel
   const booster = lastUser && intentBooster(lastUser.content);
   if (booster) full.push(booster);
   full.push(...messages);
-  const result = await reasonLoop(chat, full, actions, onEvent, screenFrame, signal);
+  const result = await reasonLoop(chat, full, actions, onEvent, screenFrame, signal, lastUser?.content || null);
 
   // Log the exchange to episodic memory so future turns remember it.
   if (result.reply && lastUser && !result.aborted) appendEpisode({ user: lastUser.content, reply: result.reply });
   return result;
 }
 
-async function reasonLoop(chat, messages, actions, onEvent, screenFrame, signal) {
+async function reasonLoop(chat, messages, actions, onEvent, screenFrame, signal, lastUserText = null) {
   const toolHistory = [];
 
   for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
     if (signal?.aborted) return { reply: 'Stopped, Boss.', provider: 'system', model: '', actions, aborted: true };
     const result = await chat({
-      messages, tools: TOOLS, max_tokens: 1500, temperature: 0.6,
-      onDelta: onEvent ? (text) => onEvent({ type: 'delta', text }) : null
+      messages,
+      tools: TOOLS,
+      max_tokens: 1500,
+      temperature: 0.6,
+      signal,
+      onDelta: onEvent ? (text) => onEvent({ type: 'delta', text }) : null,
+      onReset: onEvent ? () => onEvent({ type: 'reset' }) : null
     });
+    if (signal?.aborted) return { reply: 'Stopped, Boss.', provider: 'system', model: '', actions, aborted: true };
     if (!result.ok) throw new Error(result.error);
 
     const calls = normalizeToolCalls(result.raw);
@@ -311,7 +368,7 @@ async function reasonLoop(chat, messages, actions, onEvent, screenFrame, signal)
       }
     }
 
-    const { pending, aborted } = await processBatch(chat, messages, toRun, 0, actions, onEvent, screenFrame, signal);
+    const { pending, aborted } = await processBatch(chat, messages, toRun, 0, actions, onEvent, screenFrame, signal, lastUserText);
     if (aborted) return { reply: 'Stopped, Boss.', provider: 'system', model: '', actions, aborted: true };
     if (pending) return { pending, provider: result.provider, actions };
   }

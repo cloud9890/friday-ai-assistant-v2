@@ -10,10 +10,11 @@ const FRAME_MAX_WIDTH = 1024;
 const FRAME_QUALITY = 0.55;
 
 export class ScreenShareManager {
-  constructor() {
+  constructor({ onStop = null } = {}) {
     this.enabled = false;
     this.stream = null;
     this.video = null;
+    this.onStop = onStop;
     this.canvas = document.createElement('canvas');
   }
 
@@ -46,6 +47,7 @@ export class ScreenShareManager {
   }
 
   stop() {
+    const wasEnabled = this.enabled;
     this.enabled = false;
     if (this.stream) {
       this.stream.getTracks().forEach(track => track.stop());
@@ -54,6 +56,9 @@ export class ScreenShareManager {
     if (this.video) {
       this.video.srcObject = null;
       this.video = null;
+    }
+    if (wasEnabled && typeof this.onStop === 'function') {
+      this.onStop();
     }
   }
 

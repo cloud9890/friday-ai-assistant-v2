@@ -2,22 +2,26 @@
    test touches the network. Proves the Phase B done-criterion: a question about
    the user's own files comes back with `path:line` citations, and the crawler
    neither follows nor ingests denied segments. */
-import { test, before, after } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { homeDir } from '../../server/lib/paths.js';
-import { createLocalEmbedder, setEmbedder, resetEmbedder } from '../../server/lib/embeddings.js';
 
+const origCwd = process.cwd();
 const storeScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-kb-store-'));
+const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-kb-home-'));
+process.env.FRIDAY_HOME_DIR = fakeHome;
+process.env.FRIDAY_AUDIT_LOG = path.join(storeScratch, 'audit.jsonl');
 process.chdir(storeScratch);
 
+const { homeDir } = await import('../../server/lib/paths.js');
+const { createLocalEmbedder, setEmbedder, resetEmbedder } = await import('../../server/lib/embeddings.js');
 const { policyHints, executeSkill } = await import('../../server/skills/registry.js');
 const { walkIndexable, rankChunks } = await import('../../server/lib/knowledge.js');
 const { stats, clearIndex } = await import('../../server/lib/vector-store.js');
 
-// A folder the policy will accept, created outside the repo's own data/.
+// A folder inside the isolated fake home, never touching real user folders.
 const root = fs.mkdtempSync(path.join(homeDir, '.friday-kb-test-'));
 const sub = path.join(root, 'projects');
 const denied = path.join(root, 'node_modules');
@@ -34,8 +38,10 @@ setEmbedder(createLocalEmbedder({ dim: 64 }));
 
 after(() => {
   resetEmbedder();
-  fs.rmSync(root, { recursive: true, force: true });
-  process.chdir(os.tmpdir());
+  delete process.env.FRIDAY_HOME_DIR;
+  delete process.env.FRIDAY_AUDIT_LOG;
+  process.chdir(origCwd);
+  fs.rmSync(fakeHome, { recursive: true, force: true });
   fs.rmSync(storeScratch, { recursive: true, force: true });
 });
 

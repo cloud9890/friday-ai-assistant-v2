@@ -11,14 +11,12 @@
 import { soundFX } from './sound-fx.js';
 import { UIManager } from './ui-manager.js';
 import { VoiceEngine } from './js/voice.js';
-import { runAgent, checkHealth } from './js/ai-client.js';
+import { runAgent, checkHealth, apiFetch } from './js/ai-client.js';
 import { HologramVisualizer } from './js/visualizer.js';
 import { TelemetryMonitor } from './js/telemetry.js';
 import { DirectiveManager } from './js/directives.js';
 import { DiagnosticsManager } from './js/diagnostics.js';
 import { ScreenShareManager } from './js/screen.js';
-
-const SYSTEM_PROMPT = `You are F.R.I.D.A.Y., Tony Stark's futuristic, polite, tactical AI assistant. Address the user as "Boss". Keep spoken replies natural, concise and punchy - one or two short sentences. Never use emojis, markdown or bullet points, because your replies are spoken aloud. Never use filler phrases like "Let me know if you need anything else". Be direct, like a tactical AI. If you genuinely do not know something, say so plainly.`;
 
 const MAX_CONTEXT_MESSAGES = 10;
 const STOP_WORDS = ['stop', 'quiet', 'cancel', 'shut up', 'pause'];
@@ -176,13 +174,17 @@ class FridayApp {
 
     // Screen sharing: lets the agent see and analyse the display. The
     // browser asks for permission on first enable; the browser can also end
-    // sharing from its own UI, so the class tracks the real state.
+    // sharing from its own UI, so the callback keeps the toggle button in sync.
+    this.screenShare.onStop = () => {
+      this.btnToggleScreen?.classList.remove('active');
+      this.logEvent('Screen sharing OFF');
+    };
     this.btnToggleScreen.addEventListener('click', async () => {
       soundFX.playClick();
       try {
         const enabled = await this.screenShare.toggle();
         this.btnToggleScreen.classList.toggle('active', enabled);
-        this.logEvent(enabled ? 'Screen sharing ON' : 'Screen sharing OFF');
+        if (enabled) this.logEvent('Screen sharing ON');
       } catch (err) {
         this.logEvent('Screen sharing refused');
         this.uiManager.appendChatMessage('friday', `I could not start screen sharing, Boss: ${err.message}`);
@@ -346,19 +348,23 @@ class FridayApp {
   /* Memory core: a live read-only view of F.R.I.D.A.Y.'s long-term memory. */
   async refreshMemoryCore() {
     try {
-      const res = await fetch('/api/memory');
+      const res = await apiFetch('/api/memory');
+      if (!res.ok) return;
       const data = await res.json();
-      if (this.memoryCount) this.memoryCount.textContent = `${data.factsCount} FACT${data.factsCount === 1 ? '' : 'S'}`;
+      const facts = Array.isArray(data.facts) ? data.facts : [];
+      const episodes = Array.isArray(data.episodes) ? data.episodes : [];
+      const count = Number(data.factsCount) || 0;
+      if (this.memoryCount) this.memoryCount.textContent = `${count} FACT${count === 1 ? '' : 'S'}`;
       if (!this.memoryList) return;
       this.memoryList.innerHTML = '';
-      if (data.facts.length === 0 && data.episodes.length === 0) {
+      if (facts.length === 0 && episodes.length === 0) {
         const li = document.createElement('li');
         li.className = 'memory-item empty';
         li.textContent = 'No memories stored yet — tell me to remember something, Boss.';
         this.memoryList.appendChild(li);
         return;
       }
-      for (const fact of data.facts) {
+      for (const fact of facts) {
         const li = document.createElement('li');
         li.className = 'memory-item';
         const key = document.createElement('span');
@@ -371,7 +377,7 @@ class FridayApp {
         li.appendChild(value);
         this.memoryList.appendChild(li);
       }
-      const lastChat = data.episodes[0];
+      const lastChat = episodes[0];
       if (lastChat && lastChat.user) {
         const li = document.createElement('li');
         li.className = 'memory-item episode';
@@ -396,7 +402,8 @@ class FridayApp {
   async refreshKnowledge() {
     if (!this.knowledgeList) return;
     try {
-      const res = await fetch('/api/knowledge/stats');
+      const res = await apiFetch('/api/knowledge/stats');
+      if (!res.ok) return;
       const data = await res.json();
       if (this.knowledgeCount) {
         const n = data.sources || 0;
@@ -440,13 +447,14 @@ class FridayApp {
     this.btnIndexKnowledge.disabled = true;
     this.logEvent('Indexing documents…');
     try {
-      const res = await fetch('/api/knowledge/index', {
+      const res = await apiFetch('/api/knowledge/index', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: 'documents' })
       });
-      const data = await res.json();
-      const message = data.reply || data.error || 'Indexing finished.';
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const message = data.reply || 'Indexing finished.';
       this.uiManager.appendChatMessage('friday', String(message));
       this.voiceEngine.speak(String(message));
       this.logEvent('Knowledge index updated');
@@ -463,7 +471,8 @@ class FridayApp {
   async refreshTasks() {
     if (!this.taskList) return;
     try {
-      const res = await fetch('/api/tasks');
+      const res = await apiFetch('/api/tasks');
+      if (!res.ok) return;
       const data = await res.json();
       const tasks = data.tasks || [];
       if (this.taskCount) {
@@ -512,7 +521,8 @@ class FridayApp {
 
       const seeding = this.lastNotifyId < 0;
       const url = seeding ? '/api/notifications' : `/api/notifications?since=${this.lastNotifyId}`;
-      const res = await fetch(url);
+      const res = await apiFetch(url);
+      if (!res.ok) return;
       const data = await res.json();
 
       if (typeof data.latestId === 'number') {
@@ -590,6 +600,7 @@ class FridayApp {
 
     const thinkingId = this.uiManager.showThinkingIndicator();
     this.uiManager.updateVoiceUIStatus('thinking');
+    this._streamBuffer = '';
 
     if (this.currentTaskController) this.currentTaskController.abort();
     this.currentTaskController = new AbortController();
@@ -649,6 +660,11 @@ class FridayApp {
   }
 
   processAgentResult(result, thinkingId, userText) {
+    this._streamBuffer = '';
+    if (result && result.error) {
+      throw new Error(result.error);
+    }
+
     // A destructive action needs explicit user approval before it runs.
     if (result.pending) {
       const message = `Awaiting your approval, Boss. ${result.pending.description}`;
@@ -730,6 +746,7 @@ class FridayApp {
   async resolveConfirmation(token, approved) {
     soundFX.playClick();
     this.uiManager.updateVoiceUIStatus('thinking');
+    this._streamBuffer = '';
     const thinkingId = this.uiManager.showThinkingIndicator();
     try {
       const result = await runAgent([], {

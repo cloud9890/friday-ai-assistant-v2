@@ -110,6 +110,9 @@ export default {
     if (!source || !dest) return 'Error: no certified conversion target.';
 
     if (!fs.existsSync(source)) return `Error: I could not find ${source}.`;
+    if (path.resolve(source).toLowerCase() === path.resolve(dest).toLowerCase()) {
+      return `Error: ${path.basename(source)} is already in ${String(args.format || '').toUpperCase()} format.`;
+    }
 
     const result = await convertImage({ source, dest, format: String(args.format || '').toLowerCase() });
     if (result.ok) return `Converted ${source} to ${dest}.`;

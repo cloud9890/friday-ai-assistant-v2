@@ -11,6 +11,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 
 const JOBS_FILE = path.join(process.cwd(), 'data', 'jobs.json');
 const MAX_JOBS = 200;
@@ -30,7 +31,7 @@ function load() {
 function persist(store) {
   try {
     fs.mkdirSync(path.dirname(JOBS_FILE), { recursive: true });
-    const tmp = JOBS_FILE + '.tmp';
+    const tmp = `${JOBS_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
     fs.renameSync(tmp, JOBS_FILE);
     return true;
@@ -45,17 +46,18 @@ function clean(text) {
 }
 
 function makeId() {
-  return `job_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  return `job_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
 }
 
-/** Drops long-finished jobs, then trims the oldest entries to the cap. */
-function prune(jobs, now = Date.now()) {
+/** Drops long-finished jobs, then trims the oldest finished entries to the cap without dropping pending jobs. */
+export function prune(jobs, now = Date.now()) {
   const kept = jobs.filter(j => j.status === 'pending'
     || now - Date.parse(j.firedAt || j.at || j.createdAt) < DONE_TTL_MS);
   if (kept.length <= MAX_JOBS) return kept;
   const pending = kept.filter(j => j.status === 'pending');
   const done = kept.filter(j => j.status !== 'pending');
-  return [...pending, ...done].slice(-MAX_JOBS);
+  const doneBudget = Math.max(0, MAX_JOBS - pending.length);
+  return doneBudget > 0 ? [...pending, ...done.slice(-doneBudget)] : pending;
 }
 
 /**

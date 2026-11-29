@@ -25,7 +25,7 @@ function label(plan, args) {
 
 export default {
   name: 'schedule_task',
-  description: 'Schedules a safe read-only tool to run by itself at a future time and report the result ("every morning check my battery", "at 8am index my documents"). Only read-only tools can be scheduled; Boss approves the task now and it is re-checked when it runs.',
+  description: 'Schedules a safe read-only tool to run once (one-shot, not recurring) at a future time and report the result ("at 8am index my documents", "in an hour check my battery"). Only read-only schedulable tools can be scheduled; Boss approves the task now and it is re-checked when it runs.',
   parameters: {
     type: 'object',
     properties: {
