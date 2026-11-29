@@ -1,250 +1,231 @@
-# ⚡ F.R.I.D.A.Y. // Stark Tactical AI Assistant
+# F.R.I.D.A.Y. — Stark Tactical AI Assistant
 
-A futuristic Stark-style tactical HUD that talks to a **real** AI model, runs a
-**real** voice loop, and reports **real** device telemetry. Every simulated or
-fictional value has been removed — when a source is unavailable the interface
-says so instead of inventing data.
+A local-first, security-hardened AI desktop and web assistant wrapped in a Stark-inspired tactical HUD. F.R.I.D.A.Y. runs a server-side ReAct agent loop backed by **47 built-in skills**, a **Model Context Protocol (MCP)** stdio bridge, **hybrid BM25 + vector RAG**, **Puppeteer browser automation**, **native Windows UI Automation**, **voice wake-word / push-to-talk / streaming TTS**, and a **fail-closed policy kernel**.
+
+Every metric, file action, and automation result is real — there is no simulated telemetry or client-side secret exposure.
 
 ---
 
-## What is real now
+## Highlights
 
-- **AI replies** — same-origin `/api/agent` + `/api/chat` proxy (keys stay
-  server-side). **Flow: cloud first → local fallback** — the **cloud provider**
-  (**OpenRouter** by default; any OpenAI-compatible endpoint) is
-  always tried first; if it is unreachable, times out, errors, or is
-  unconfigured, the proxy automatically retries the **local Ollama model** in
-  the same request so the conversation keeps flowing. The reply reports which
-  provider served it. Set `AI_PROVIDER=ollama` only to force local-first
-  (offline work).
-- **Agentic control of your PC (47 built-in skills + MCP)** — the model can
-  run real tools through a kernel-gated agent loop (`/api/agent`): launch
-  desktop apps, create folders, read/write/edit (`edit_file`) and move/rename
-  (`move_path`) files, search files, create `.docx` documents, organize/zip/
-  convert files, control volume/media, read/write clipboard (with secret
-  scrubbing), inspect Git status/diff (`git_summary`), search source code
-  (`search_code`), run project tests (`run_tests`), compile a **Daily Briefing**
-  (`daily_briefing`), manage Directives & named **Routines**, and report live
-  CPU/memory/disk/battery. **Deletions default to recoverable soft-trash
-  (`restore_deleted_file` / Control Center Soft-Trash tab) and still require
-  explicit CONFIRM in the UI.**
-- **MCP (Model Context Protocol) bridge** — connect local stdio MCP servers
-  from the HUD Control Center (`data/mcp-servers.json`). Every discovered MCP
-  tool (`mcp__<server>__<tool>`) is dynamically authorized by the policy kernel
-  (`mcp:call`, confirmation-gated unless explicitly marked read-only), audited,
-  and wrapped with untrusted-output framing. Shell executables are hard-blocked.
-- **Native app UI control** — `control_desktop_app` drives real Windows apps
-  through the OS accessibility layer (UI Automation), with a computer-use
-  discipline: list running apps, observe a window's semantic element tree
-  (roles, names, values, states, advertised patterns), act on elements by
-  index (`click`, `setValue`, `performAction`), and verify every effect from
-  the read-back each action returns (`setValue` confirms the text actually
-  landed; clicks report the new window title and keyboard focus). Window
-  screenshots with vision analysis are the fallback for UIs the tree can't
-  see. Shell windows (cmd/PowerShell) are hard-blocked from automation —
-  both in the policy kernel and again at execution time.
-- **Multi-session chat, Safe Markdown & Multimodal Attachments** — switch,
-  create, delete, or export chat sessions as Markdown (`/api/sessions`).
-  Assistant replies render safe DOM-built Markdown with syntax-labeled code
-  blocks and one-click **Copy** buttons. Paste screenshots (`Ctrl+V`), drag and
-  drop files, or click the attach icon to send images and code/text files
-  directly into the conversation.
-- **Long-term memory (with inline HUD CRUD)** — Friday remembers facts and
-  preferences across restarts ("remember that…", "what do you remember about
-  me?"), plus an episodic log of recent interactions. Add, edit, or delete
-  stored facts directly in the MEMORY CORE HUD card.
-- **Hybrid RAG Knowledge Base** — local semantic + BM25 Reciprocal Rank Fusion
-  retrieval over `.txt`, `.md`, `.pdf`, `.docx`, `.xlsx`, `.pptx`, HTML, and
-  code files, plus opt-in Vision OCR for images. Index any allowed folder
-  asynchronously with live progress & cancellation, enable live folder watching
-  to auto-re-index changes, and remove sources directly from the HUD.
-- **Recurring schedules, Snooze & Run History** — Friday sets one-shot or
-  recurring reminders and read-only scheduled tasks (`daily`, `weekdays`,
-  `hourly`, `every N hours`) that persist in `data/jobs.json` and survive
-  restarts. Snooze (+10m) or cancel jobs from the SCHEDULE card or toast alerts,
-  and inspect past executions in the History tab.
-- **Voice UX** — always-on wake word ("Friday…"), header **Mic Mute** toggle,
-  **Push-to-Talk (`Ctrl+Space` or PTT button)**, visible **STOP** button (`Esc`
-  or voice barge-in "Friday, stop"), and **sentence-chunked streaming TTS** so
-  speech starts on the first completed sentence while the reply continues
-  streaming.
-- **Live Host Telemetry, Persisted Audit Log & Control Center** — real OS CPU,
-  RAM, disk, and uptime meters (`/api/telemetry`), filterable persisted policy
-  audit viewer (`ALL / ALLOW / DENY` from `data/audit.jsonl`), server-backed
-  Directives (shared between HUD & voice with automatic legacy `localStorage`
-  migration), named multi-step **Routines**, and a **Control Center** modal for
-  live runtime settings, MCP server management, and Soft-Trash recovery.
-- **Screen awareness** — toggle SHARE SCREEN in the header and Friday can see
-  your display: "look at my screen and read this error".
-- **Streaming responses** — replies stream in token-by-token and every tool
-  run shows live status in the HUD, so nothing ever looks frozen.
-- **Barge-in** — say "Friday, stop" while she is speaking and she shuts up
-  mid-sentence.
-- **Skill plugin system** — every capability is one file in `server/skills/`
-  declaring its own schema, risk level and policy; the registry generates the
-  tool catalog, the kernel permission table and execution dispatch from it.
-- **Agentic web** — a real Puppeteer-driven Chrome window with a
-  control-browser-style discipline: ARIA-grade snapshots (roles, accessible
-  names, checked/selected/expanded states, iframe content) carry **stable
-  element IDs** that survive DOM re-renders, so the model never mis-clicks a
-  moved target. Actions use real mouse/keyboard events and wait on what the
-  page actually does (navigation or network settle) instead of blind sleeps;
-  `target="_blank"` popups are adopted automatically and every action returns
-  an observation line (URL/title before → after) so the agent verifies its own
-  effects. Coordinate clicks (`clickAt`) cover canvas/visual targets,
-  `extract` reads article text, screenshots are vision-analysed, and a
-  read-before-act / verify-after-every-action workflow is baked into the
-  system prompt. Set `WEB_AGENT_HEADLESS=1` to hide the Chrome window.
-- **Always-on wake word** — the mic is hot the moment the page loads (no
-  button). Say **"Friday"** followed by your command — e.g. *"Friday, open
-  notepad"* — or just *"Friday"* and speak within 8 seconds. Everything after
-  the wake word goes through the agent and is acted on. F.R.I.D.A.Y. pauses
-  listening while she speaks so she never hears her own voice.
-- **Voice input** — Web Speech API `SpeechRecognition` (Chromium-family). If
-  Chromium's speech service is unreachable (offline or region-blocked network —
-  it fails with endless `network` errors), the engine automatically falls back
-  to **server-side transcription**: the mic is recorded locally with a
-  silence-detecting VAD and each utterance is transcribed by Groq Whisper via
-  `POST /api/stt` (uses a `GROQ_API_KEY`; optional `STT_MODEL`
-  override).
-- **Voice output** — **ElevenLabs** via `/api/tts`, with the browser's own
-  `speechSynthesis` as an automatic fallback.
-- **Arc reactor / spectrum** — a real `AnalyserNode` fed by the live microphone
-  (while listening) and by the played TTS audio (while speaking). No synthetic
-  frequency data.
-- **System power & compute** — Battery API, `navigator.hardwareConcurrency`,
-  `navigator.deviceMemory`, and `performance.memory` (JS heap).
-- **Network & environment** — Network Information API, real round-trip latency
-  to the proxy, and Geolocation (permission-gated).
-- **System diagnostics** — a real check runner reporting genuine results.
-- **Directives** — persisted in `localStorage`.
+- **Cloud-First AI with Automatic Local Fallback** — Routes chat, tool calling, vision, STT, and TTS through same-origin `/api/*` server middleware (`OpenRouter` → `Groq` → local `Ollama`), keeping all API keys strictly server-side.
+- **Fail-Closed Policy Kernel** — Every built-in skill and MCP tool is authorized, schema-validated, argument-sanitized, and logged to `data/audit.jsonl`. Destructive and privileged operations pause for an explicit HUD **CONFIRM** bound to a single-use UUID token.
+- **47 Built-In Skills + Live MCP Bridge** — Filesystem editing and recoverable soft-trash, recurring reminders and scheduled tasks, named multi-step routines, clipboard scrubbing, Git/code/test tooling, Daily Briefings, browser & desktop automation, plus dynamic stdio MCP server integration.
+- **Hybrid Knowledge Base (RAG)** — Reciprocal Rank Fusion combining semantic embeddings with BM25 lexical search over `.txt`, `.md`, `.pdf`, `.docx`, `.xlsx`, `.pptx`, HTML, and source code (plus opt-in Vision OCR for images), with background indexing progress, cancellation, and live folder watching.
+- **Stark Tactical HUD (v5)** — Multi-session chat with Markdown export, safe DOM-built Markdown rendering with code copy buttons, drag-and-drop / paste multimodal attachments, always-on wake word + Mic Mute + Push-to-Talk (`Ctrl+Space`) + Stop (`Esc`) + sentence-chunked streaming TTS, live host telemetry, persisted audit viewer, inline memory CRUD, and a **Control Center** drawer.
 
-## Security
+---
 
-API keys live **only on the server**. `vite.config.js` refuses to start if a
-secret-like variable is exposed to the client (i.e. a `VITE_`-prefixed secret),
-so no key can ever be bundled into the browser.
+## Architecture
 
-Agent capabilities are gated by the **policy kernel** (`server/security/`):
-the model can *request* an action, but only the kernel *authorises* it. Every
-capability is a **skill file** (`server/skills/`) that declares its own risk,
-permissions and policy hints — the registry generates the permission table, so
-ungated capabilities cannot exist. Filesystem access is limited to
-Desktop/Documents with symlink, traversal, UNC, ADS, `.env*`, and sensitive-location
-rejection; only vetted applications can be launched; `run_command` executes with
-`shell: false` and a strict verb/flag policy; the web agent blocks SSRF,
-cloud metadata, FRIDAY's own UI ports, and sensitive auth/banking hosts; every
-decision is appended to `data/audit.jsonl`; and `/api/*` enforces same-origin
-loopback host checks plus an HttpOnly `SameSite=Strict` `friday_sid` session
-cookie. See [`SECURITY.md`](./SECURITY.md) for the full security architecture
-and run `npm test` for the security regression suite.
+```text
+┌───────────────────────────────────────────────────────────────────────────┐
+│  Browser HUD  (index.html · app.js · ui-manager.js · js/*)                │
+│  Sessions · Safe Markdown · Attachments · Voice / TTS · Telemetry · Modal │
+└───────────────────────────────┬───────────────────────────────────────────┘
+                                │ Same-Origin /api/*  (HttpOnly friday_sid)
+┌───────────────────────────────▼───────────────────────────────────────────┐
+│  Vite Middleware  (vite-plugin-ai.js · vite-plugin-agent.js)              │
+│  Origin Guard · Canonical Session Auth · Bounded Body Parser · SSE Stream │
+└───────────────┬───────────────────────────────┬───────────────────────────┘
+                │                               │
+┌───────────────▼───────────────┐ ┌─────────────▼───────────────────────────┐
+│  AI / Media Proxy             │ │  ReAct Agent Loop  (server/agent/)      │
+│  OpenRouter · Groq · Ollama   │ │  Intent Booster · Untrusted Framing     │
+│  Vision · Whisper STT · TTS   │ │  UUID Confirm / Resume · Attachments    │
+└───────────────────────────────┘ └─────────────┬───────────────────────────┘
+                                                │
+┌───────────────────────────────────────────────▼───────────────────────────┐
+│  Policy Kernel  (server/security/)                                        │
+│  Path · Network/SSRF · App · Command (shell:false) · MCP · Audit Scrubbing│
+└───────┬───────────────────┬───────────────────────┬───────────────────────┘
+        │                   │                       │
+┌───────▼───────┐   ┌───────▼───────────┐   ┌───────▼───────────────────────┐
+│ 47 Skills     │   │ MCP Stdio Client  │   │ Subsystems (server/lib/)      │
+│ Files · Git   │   │ Dynamic mcp__*    │   │ Hybrid RAG · Soft-Trash       │
+│ Web · Desktop │   │ Tool Discovery    │   │ Scheduler · Memory · Routines │
+└───────────────┘   └───────────────────┘   └───────────────────────────────┘
+```
 
-## Platform notes
+---
 
-- **Windows 10/11** — full feature set, including native Windows UI Automation
-  (`control_desktop_app`), volume/media controls, desktop app launching,
-  clipboard, `zip_folder`, `convert_image`, and Windows WinRT toast notifications.
-- **macOS / Linux** — AI chat, streaming agent loop, memory, hybrid RAG
-  knowledge base, Puppeteer web agent, filesystem & developer skills, MCP
-  servers, live host telemetry, cross-platform desktop app launch (`open -a` /
-  `xdg-open`), native notifications (`osascript` / `notify-send`), clipboard
-  (`pbcopy`/`pbpaste` / `wl-copy`/`xclip`), volume/media controls, `zip_folder`,
-  and `convert_image` (`sips` / ImageMagick / `ffmpeg`) all run natively;
-  Windows-only UIA automation returns a clear unsupported message.
-  messages rather than crashing.
+## Quick Start
 
-## Setup
+### Prerequisites
+
+- **Node.js `>= 20.0.0`** (uses native `fetch`, `node:test`, and ESM)
+- At least one AI backend:
+  - **OpenRouter** API key (recommended cloud primary), **Groq** API key (optional chat fallback + Whisper STT + vision fallback), and/or
+  - **Ollama** running locally on `http://localhost:11434`
+
+### Installation & Run
 
 ```bash
+# 1. Install dependencies
 npm install
-```
 
-Copy `.env.example` to `.env` and configure at least one provider:
+# 2. Configure server-side environment variables
+cp .env.example .env
+# Edit .env with your OPENROUTER_API_KEY (and optional GROQ / ELEVENLABS / OLLAMA settings)
 
-```env
-AI_PROVIDER=openrouter
-OPENROUTER_API_KEY=your_openrouter_api_key_here
-OPENROUTER_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
-
-# Optional ElevenLabs voice (else the browser voice is used)
-ELEVENLABS_API_KEY=your_elevenlabs_api_key_here
-ELEVENLABS_VOICE_ID=your_elevenlabs_voice_id_here
-
-# Optional: voice STT uses a Groq key (OpenRouter has no STT), and Groq is the
-# automatic fallback for vision. Vision's primary is OpenRouter, reusing
-# OPENROUTER_API_KEY — see Vision below.
-# GROQ_API_KEY=your_groq_api_key_here
-
-# Or run fully local with Ollama instead of the cloud link
-# AI_PROVIDER=ollama
-# OLLAMA_BASE_URL=http://localhost:11434
-```
-
-Then start it:
-
-```bash
+# 3. Start F.R.I.D.A.Y. locally on http://localhost:5173
 npm run dev
 ```
 
-Open **http://127.0.0.1:5173/** (Chrome or Edge recommended).
+Open `http://localhost:5173` in a Chromium-based browser (Chrome/Edge/Brave recommended for Web Speech API + screen capture).
 
-### Build
+### Production Build & Tests
 
 ```bash
+# Run the full test suite (335+ tests; suppresses OS toast popups)
+FRIDAY_NO_TOAST=1 npm test
+
+# Build the production frontend bundle
 npm run build
+
+# Preview the production build with the same API middleware
 npm run preview
 ```
 
-## Browser support
+---
 
-- **Chrome / Edge** — full feature set (speech recognition, `performance.memory`,
-  Battery API, Network Information API).
-- **Firefox / Safari** — typed commands and browser TTS work; unsupported
-  metrics render as `N/A`.
+## Configuration
 
-## Server endpoints
+All secrets live exclusively in `.env` on the server. `vite.config.js` refuses to boot if any `VITE_*` variable resembles a secret so credentials can never be bundled into client JavaScript.
 
-| Route | Method | Purpose |
-|---|---|---|
-| `/api/auth/session` | POST | Issues the `HttpOnly`, `SameSite=Strict` `friday_sid` session cookie |
-| `/api/health` | GET | Provider status; also used to measure link latency |
-| `/api/agent` | POST | Agentic turn: model reasoning + kernel-gated tool execution (SSE stream) |
-| `/api/chat` | POST | Plain chat completion (OpenRouter / Groq / Ollama) |
-| `/api/tts` | POST | ElevenLabs speech audio (`audio/mpeg`) |
-| `/api/stt` | POST | Server-side Groq Whisper speech transcription |
-| `/api/memory` | GET | Long-term memory snapshot for the HUD card |
-| `/api/tasks` | GET | Pending reminders/tasks for the HUD schedule card |
-| `/api/notifications` | GET | Proactive alerts newer than `?since=<id>` (no `since` = seed only) |
-| `/api/knowledge/stats` | GET | Indexed knowledge base file/chunk count and status |
-| `/api/knowledge/index` | POST | Kernel-gated folder indexing into the local vector store |
-| `/api/knowledge/search` | POST | Kernel-gated hybrid semantic + lexical knowledge search |
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `AI_PROVIDER` | Primary provider (`openrouter`, `groq`, `ollama`) | `openrouter` |
+| `OPENROUTER_API_KEY` | OpenRouter API key (server-side only) | — |
+| `OPENROUTER_MODEL` | Default OpenRouter chat/agent model | `nvidia/nemotron-3-ultra-550b-a55b:free` |
+| `OPENROUTER_BASE_URL` | Override OpenAI-compatible base URL | `https://openrouter.ai/api/v1` |
+| `GROQ_API_KEY` | Optional Groq fallback for chat, Whisper STT, and vision | — |
+| `GROQ_MODEL` | Groq fallback chat model | `llama-3.3-70b-versatile` |
+| `STT_MODEL` | Groq Whisper transcription model | `whisper-large-v3-turbo` |
+| `VISION_PROVIDER` / `VISION_MODEL` | Screen & image attachment vision analysis backend | `openrouter` |
+| `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | Optional ElevenLabs TTS (falls back to browser `speechSynthesis`) | — |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | Local Ollama endpoint & fallback model | `http://localhost:11434` / `llama3.1` |
+| `OLLAMA_EMBED_MODEL` | Optional Ollama embeddings model for RAG (falls back to local embedder) | `nomic-embed-text` |
+| `WEB_AGENT_HEADLESS` | Set to `1` to run Puppeteer Chrome headlessly | visible window |
+| `FRIDAY_NO_TOAST` | Set to `1` to disable native OS toast popups | `0` |
+| `FRIDAY_AGENT_TIMEOUT_MS` | Wall-clock timeout per agent turn in ms | `180000` |
+| `FRIDAY_EXTRA_WRITE_ROOTS` / `FRIDAY_EXTRA_READ_ROOTS` | Path-delimiter-separated extra allowed directories | — |
+| `FRIDAY_EXTRA_APP_DIRS` | Extra directories permitted for desktop app launches | — |
+| `FRIDAY_EXTRA_BLOCKED_HOSTS` | Comma-separated extra hosts blocked in the web agent | — |
 
-## Project layout
+Non-secret runtime overrides (primary provider, model IDs, Ollama URL, ElevenLabs voice ID) can also be adjusted live in the HUD **Control Center** and are persisted to `data/settings.json`.
 
+---
+
+## HUD Features & Controls
+
+### Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Enter` | Send command / message |
+| `Shift + Enter` | Insert newline in composer |
+| `Ctrl + Space` | Toggle Push-to-Talk microphone capture |
+| `Esc` | Immediately stop active agent stream & cancel TTS speech |
+| `Ctrl + V` | Paste screenshots or images directly as multimodal attachments |
+
+### Interface Modules
+
+- **Chat & Session Manager** — Switch between persistent chat sessions, create or delete threads, and export any conversation as Markdown (`.md`). Assistant output is rendered via a DOM-only Markdown renderer with language-labeled code blocks and copy buttons.
+- **Multimodal Attachments** — Attach up to 5 images or text/code files per turn via drag-and-drop, clipboard paste, or the file picker. Images are analyzed through the vision proxy; text attachments are injected with untrusted-data delimiters.
+- **Voice Loop & Audio Visualizer** — Always-on wake word (`"Friday, ..."`), header **Mic Mute**, **Push-to-Talk**, barge-in (`"Friday, stop"`), live Web Audio `AnalyserNode` arc reactor visualizer, and sentence-chunked streaming TTS.
+- **Host Telemetry & Diagnostics** — Live OS CPU load, RAM (`used/total GB`), disk usage, uptime, battery, network latency, and real diagnostic checks.
+- **Directives & Named Routines** — Server-backed Directives shared between HUD checkboxes and voice commands (with automatic migration from legacy `localStorage`), plus multi-step app/URL/delay Routines.
+- **Schedule & Run History** — View pending one-shot and recurring jobs, snooze (`+10m`) or cancel inline, and review execution history.
+- **Knowledge Core** — Index folders asynchronously with live progress/cancellation, toggle live folder watching for automatic re-indexing, and remove indexed sources.
+- **Memory Core & Audit Viewer** — Add, edit, or delete long-term facts inline; inspect and filter persisted policy decisions (`ALL / ALLOW / DENY`) directly from `data/audit.jsonl`.
+- **Control Center Modal** — Centralized drawer for **Runtime Settings**, **MCP Servers** (add/test/connect/remove stdio servers), and **Soft-Trash Recovery** (restore or empty deleted items).
+
+---
+
+## Built-In Skill Catalog (47 Skills)
+
+Every skill is self-describing in `server/skills/` and declares its OpenAI schema, risk tier, permissions, confirmation requirement, and policy hints.
+
+| Category | Skills |
+| --- | --- |
+| **Files & Documents** | `list_dir`, `search_local_files`, `read_file`, `write_file`, `edit_file`, `move_path`, `create_folder`, `delete_path` *(soft-trash by default)*, `restore_deleted_file`, `create_document` (`.docx`), `organize_files`, `zip_folder`, `convert_image` |
+| **Knowledge Base (RAG)** | `index_folder`, `search_knowledge`, `ask_my_document` |
+| **Web & Desktop Automation** | `inspect_and_interact_web` *(Puppeteer ARIA snapshots, stable element IDs, popup policy)*, `search_web_summary`, `search_web_app`, `control_desktop_app` *(Windows UIA)*, `analyze_screen`, `open_desktop_app`, `execute_macro` |
+| **Developer & System** | `git_summary`, `search_code`, `run_tests`, `run_command` *(`shell: false`)*, `read_clipboard` *(secret-scrubbed)*, `write_clipboard`, `fetch_system_status`, `fetch_battery_status`, `get_current_time`, `change_system_volume`, `control_media`, `play_media` |
+| **Productivity & Scheduling** | `set_reminder`, `schedule_task` *(14 read-only schedulable skills)*, `list_tasks`, `cancel_task`, `send_notification`, `manage_directives`, `manage_routines`, `run_routine`, `daily_briefing` |
+| **Memory** | `remember_fact`, `recall_facts`, `forget_fact` |
+
+---
+
+## MCP (Model Context Protocol) Integration
+
+F.R.I.D.A.Y. includes a built-in stdio MCP client (`server/lib/mcp-client.js`) managed via the HUD Control Center or `/api/mcp/servers`:
+
+- Servers are persisted in `data/mcp-servers.json` and spawned directly with `shell: false`.
+- Shell executables (`bash`, `sh`, `cmd`, `powershell`, `pwsh`, etc.) are hard-blocked at both configuration and spawn time.
+- Discovered tools are exposed to the agent as `mcp__<serverId>__<toolName>`, authorized by `kernel.authorize()` under `mcp:call`, confirmation-gated unless explicitly marked `readOnly`, audited, and wrapped in untrusted-data framing.
+
+---
+
+## Security Model
+
+F.R.I.D.A.Y. treats the LLM as an untrusted caller and enforces defense in depth across every boundary:
+
+- **Local-Only Auth**: `origin-guard.js` blocks non-loopback `Host` headers and cross-site `Origin` headers; `authentication.js` requires a per-process `HttpOnly`, `SameSite=Strict` `friday_sid` session cookie on all `/api/*` routes (exempting only exact canonical `/api/health` and `/api/auth/session`).
+- **Filesystem Sandboxing**: Reads/writes are confined to allowed user roots (Desktop/Documents/Home) with symlink resolution via `realpathSync`, rejecting UNC paths, Alternate Data Streams, reserved Windows device names, `.env*`, and credential paths (`.ssh`, `.aws`, `.git/config`, `.npmrc`, keys/certs).
+- **Network & Browser Isolation**: `safe-fetch` validates resolved DNS IPs against loopback/private/link-local/metadata CIDRs across every redirect; the web agent blocks cloud metadata, FRIDAY's own ports, Ollama, and sensitive auth/banking hosts on every navigation, click, reload, and popup.
+- **Execution Safety**: `run_command` and `run_tests` execute with `shell: false` and strict verb/flag rules; `control_desktop_app` and `execute_macro` hard-block terminals, shells, and credential dialogs.
+- **Audit & Secret Scrubbing**: Every authorization event is logged to `data/audit.jsonl` with secrets redacted (GitHub PATs, AWS keys, Slack tokens, JWTs, PEM blocks, OpenAI/OpenRouter keys).
+
+See [`SECURITY.md`](./SECURITY.md) for the complete threat model and policy details.
+
+---
+
+## Local HTTP API Overview
+
+All `/api/*` endpoints (except canonical `GET /api/health` and `POST /api/auth/session`) require a valid `friday_sid` session cookie and same-origin loopback headers:
+
+- **Core AI & Agent**: `POST /api/agent` (SSE stream + confirmation resume), `POST /api/chat`, `POST /api/stt`, `POST /api/tts`, `GET /api/health`, `POST /api/auth/session`
+- **Sessions & Memory**: `/api/sessions` (`GET`, `POST`, `PATCH`, `DELETE`, `GET /:id/export`), `/api/memory` (`GET`, `POST`, `PATCH`, `DELETE`)
+- **Productivity & Schedule**: `/api/directives`, `/api/routines`, `/api/tasks` (`GET`, `POST /:id/snooze`, `DELETE`, `GET /history`), `/api/notifications`
+- **Knowledge & Background Jobs**: `/api/knowledge/stats`, `/api/knowledge/index`, `/api/knowledge/index-async`, `/api/knowledge/search`, `/api/knowledge/watch`, `/api/knowledge/remove`, `/api/jobs` (`GET`, `POST /:id/cancel`)
+- **System & Control Center**: `/api/telemetry`, `/api/audit`, `/api/settings`, `/api/mcp/servers`, `/api/trash`
+
+---
+
+## Cross-Platform Support
+
+| Capability | Windows 10 / 11 | macOS | Linux |
+| --- | :---: | :---: | :---: |
+| AI chat, ReAct loop, 47 skills, MCP, Hybrid RAG, Puppeteer Web Agent, HUD | Full | Full | Full |
+| App launching (`open_desktop_app`) | Start Menu / Explorer | `open -a` | `xdg-open` |
+| Native OS Notifications | WinRT Toast | `osascript` | `notify-send` |
+| Clipboard (`read_clipboard` / `write_clipboard`) | PowerShell | `pbpaste` / `pbcopy` | `wl-paste`/`xclip` |
+| Volume & Media Control | PowerShell / WASAPI | `osascript` | `pactl`/`wpctl`/`amixer` + `playerctl` |
+| `zip_folder` & `convert_image` | PowerShell / `.NET` | `zip` / `sips` | `zip` / `magick` / `ffmpeg` |
+| Native Window UI Automation (`control_desktop_app`) | Full (Windows UIA) | Unsupported (honest error) | Unsupported (honest error) |
+
+---
+
+## Project Structure
+
+```text
+├── index.html, style.css, app.js, ui-manager.js   # Stark Tactical HUD v5
+├── js/                                            # Client modules (markdown, voice, ai-client, directives, telemetry, screen, visualizer)
+├── vite.config.js                                 # Vite config + client secret-exposure guard
+├── vite-plugin-ai.js                              # /api/chat, /api/stt, /api/tts, /api/health
+├── vite-plugin-agent.js                           # /api/agent SSE loop + all authenticated HUD routes
+├── server/
+│   ├── agent/                                     # ReAct loop, tool schemas, intent booster, system prompt
+│   ├── middleware/                                # origin-guard, authentication, api-auth
+│   ├── security/                                  # kernel, risk, permissions, path/network/app/command policies, audit
+│   ├── skills/                                    # Registry + 47 self-describing skill modules
+│   ├── memory/                                    # Persistent facts & episodic log
+│   ├── lib/                                       # RAG vector-store, extractors, MCP client, scheduler, sessions, directives, routines, trash, telemetry, settings, task-queue
+│   ├── web-agent/                                 # Puppeteer browser session, ARIA snapshotter, popup/URL policy
+│   └── desktop-agent/                             # Windows UIA PowerShell bridge
+└── test/                                          # Node built-in test suites (agent, lib, memory, security, skills, web-agent)
 ```
-index.html              Stark HUD markup
-style.css               HUD styling & animations
-app.js                  Core controller (agent client, voice, screen share)
-ui-manager.js           Chat / voice-status / confirmation rendering
-sound-fx.js             Web Audio SFX synthesizer
-SECURITY.md             Security architecture and threat model
-vite-plugin-ai.js       Same-origin AI/TTS/STT proxy (keys never reach the client)
-vite-plugin-agent.js    /api/agent, memory, tasks, notifications & knowledge routes
-js/ai-client.js         Browser client (session auth, SSE streaming, retries)
-js/voice.js             Always-on wake word engine (Web Speech / server STT + TTS + barge-in)
-js/screen.js            Screen-share frame capture for vision
-js/visualizer.js        Arc reactor + spectrum canvas
-js/telemetry.js         Real browser metrics
-js/diagnostics.js       Real full-diagnostic runner
-js/directives.js        Task log (localStorage persistence)
-server/middleware/      Localhost host/origin guard & session-cookie auth
-server/skills/          35 self-contained skills + plugin registry
-server/agent/           ReAct loop, confirmation pause/resume, system prompt
-server/security/        Policy kernel, path/network/app/command policies, audit trail
-server/memory/          Persistent long-term memory (facts + episodes)
-server/web-agent/       Puppeteer browser automation engine
-server/desktop-agent/   Windows UI Automation & window capture PowerShell bridge
-server/lib/             Providers, HTTP utils, safe-fetch, embeddings, vector store,
-                        app launcher, docx writer, paths, scheduler, notifier
-test/                   Security, agent, web-agent, skill & lib regression tests (npm test)
-```
+
+Runtime data (`data/`) and environment files (`.env`) are gitignored by default.
