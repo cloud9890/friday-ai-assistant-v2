@@ -19,6 +19,12 @@ const SECRET_KEY = /(key|token|secret|password|passwd|authorization|auth|cookie|
 const SECRET_VALUE_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{12,}\b/g,
   /\bgsk_[A-Za-z0-9_-]{12,}\b/g,
+  /\bghp_[A-Za-z0-9]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+  /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z ]+ )?PRIVATE KEY-----/g,
   /\bBearer\s+[A-Za-z0-9._-]{12,}\b/gi,
   /\bxi-api-key\b/gi
 ];
@@ -131,4 +137,50 @@ export function auditEvent(event = {}) {
 
 export function auditFilePath() {
   return currentAuditFile();
+}
+
+/**
+ * Redacts credentials inside an arbitrary text snippet without truncating it
+ * to MAX_STRING (used by clipboard_read and similar text scrubbers).
+ * Returns `{ text, redactedCount }`.
+ */
+export function scrubSecrets(text) {
+  let out = String(text ?? '');
+  let redactedCount = 0;
+  for (const re of SECRET_VALUE_PATTERNS) {
+    re.lastIndex = 0;
+    out = out.replace(re, () => { redactedCount++; return '[REDACTED]'; });
+  }
+  return { text: out, redactedCount };
+}
+
+/**
+ * Reads the newest entries from the audit trail (newest first) with optional
+ * filtering by decision or tool name. Never throws.
+ */
+export function readAuditLog({ limit = 60, decision = null, tool = null } = {}) {
+  try {
+    const file = currentAuditFile();
+    if (!fs.existsSync(file)) return [];
+    const raw = fs.readFileSync(file, 'utf8');
+    const lines = raw.split('\n');
+    const out = [];
+    const max = Math.max(1, Math.min(500, Number(limit) || 60));
+    const decFilter = decision ? String(decision).toLowerCase() : null;
+    const toolFilter = tool ? String(tool).toLowerCase() : null;
+
+    for (let i = lines.length - 1; i >= 0 && out.length < max; i--) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (decFilter && String(entry.decision || '').toLowerCase() !== decFilter) continue;
+        if (toolFilter && !String(entry.tool || '').toLowerCase().includes(toolFilter)) continue;
+        out.push(entry);
+      } catch { /* ignore torn line */ }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }

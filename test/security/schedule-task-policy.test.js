@@ -78,9 +78,9 @@ test('schedulable tools are a deliberate, read-only subset', () => {
   const table = capabilityTable();
   const schedulable = Object.entries(table).filter(([, m]) => m.schedulable).map(([n]) => n).sort();
   assert.deepEqual(schedulable, [
-    'ask_my_document', 'fetch_battery_status', 'fetch_system_status', 'get_current_time',
-    'index_folder', 'list_dir', 'list_tasks', 'read_file', 'recall_facts', 'search_knowledge',
-    'search_local_files'
+    'ask_my_document', 'daily_briefing', 'fetch_battery_status', 'fetch_system_status',
+    'get_current_time', 'git_summary', 'index_folder', 'list_dir', 'list_tasks',
+    'read_file', 'recall_facts', 'search_code', 'search_knowledge', 'search_local_files'
   ]);
   for (const name of schedulable) {
     assert.ok(

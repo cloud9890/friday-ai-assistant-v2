@@ -26,6 +26,17 @@ const SCRIPT_PATH = fileURLToPath(new URL('../lib/convert-image.ps1', import.met
  *
  * @returns {Promise<{ok: boolean, code: number|null, message: string, unsupportedPlatform: boolean}>}
  */
+function findUnixImageTool() {
+  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const bin of ['magick', 'convert', 'ffmpeg']) {
+    for (const dir of dirs) {
+      const full = path.join(dir, bin);
+      try { if (fs.existsSync(full) && fs.statSync(full).isFile()) return bin; } catch {}
+    }
+  }
+  return null;
+}
+
 export function convertImage({
   source,
   dest,
@@ -34,20 +45,39 @@ export function convertImage({
   execFileImpl = execFile,
   platform = process.platform
 } = {}) {
-  if (platform !== 'win32') {
-    return Promise.resolve({
-      ok: false, code: null, message: 'image conversion needs Windows (System.Drawing)', unsupportedPlatform: true
-    });
-  }
   const fmt = String(format || '').toLowerCase();
   if (!FORMATS.includes(fmt)) {
     return Promise.resolve({ ok: false, code: null, message: `unsupported format: ${format}`, unsupportedPlatform: false });
   }
+
+  let cmd;
+  let argv;
+  if (platform === 'win32') {
+    cmd = 'powershell.exe';
+    argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+      '-File', SCRIPT_PATH, '-Source', source, '-Dest', dest, '-Format', fmt];
+  } else if (platform === 'darwin') {
+    const sipsFmt = fmt === 'jpg' ? 'jpeg' : fmt;
+    cmd = 'sips';
+    argv = ['-s', 'format', sipsFmt, source, '--out', dest];
+  } else {
+    const unixBin = execFileImpl === execFile ? findUnixImageTool() : null;
+    if (!unixBin) {
+      return Promise.resolve({
+        ok: false,
+        code: null,
+        message: 'image conversion needs Windows (System.Drawing), macOS (sips), or Linux ImageMagick/ffmpeg',
+        unsupportedPlatform: true
+      });
+    }
+    cmd = unixBin;
+    argv = unixBin === 'ffmpeg' ? ['-y', '-i', source, dest] : [source, dest];
+  }
+
   return new Promise((resolve) => {
     execFileImpl(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
-        '-File', SCRIPT_PATH, '-Source', source, '-Dest', dest, '-Format', fmt],
+      cmd,
+      argv,
       { timeout: timeoutMs, windowsHide: true, shell: false, maxBuffer: 200000 },
       (err, stdout, stderr) => {
         resolve({

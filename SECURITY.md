@@ -70,10 +70,31 @@ untrusted caller, never as an authority.
    - **Scheduled Tasks (`scheduler.js`, `scheduled-task.js`)**: Only skills
      explicitly marked `schedulable: true` and `confirmation: 'none'` may run
      unattended; re-authorized through the kernel at fire time.
+   - **MCP Servers (`server/lib/mcp-client.js`, `kernel.js`)**: Configured
+     stdio MCP servers spawn directly with `shell: false` and reject denied
+     shell executables (`bash`, `sh`, `cmd`, `powershell`, etc.). Every
+     discovered tool (`mcp__<server>__<tool>`) requires dynamic kernel
+     authorization (`PERMISSION.MCP_CALL`), defaults to `CONFIRMATION.ALWAYS`
+     unless explicitly marked `readOnly`, is logged to `data/audit.jsonl`, and
+     has its output wrapped via `frameUntrusted()`.
+   - **Soft-Trash & Clipboard (`trash.js`, `read_clipboard.js`, `write_clipboard.js`)**:
+     `delete_path` moves Desktop/Documents targets into `data/trash/` by default
+     (still confirmation-gated) and `restore_deleted_file` re-validates the
+     restore destination through `checkWritePath()`. `read_clipboard`
+     automatically scrubs credentials (GitHub PATs, AWS keys, Slack tokens,
+     JWTs, PEM blocks, OpenAI/OpenRouter keys) via `scrubSecrets()`, while
+     `write_clipboard` requires explicit user confirmation.
+   - **Saved Routines (`routines.js`, `run_routine.js`)**: Executing a saved
+     routine expands its steps into `__steps` during `policyHints()` so the
+     kernel re-validates every app/URL step against `app-policy` and
+     `network-policy` before showing the confirmation prompt.
    - **Prompt Injection Defense (`server/agent/loop.js`)**: Untrusted tool
-     outputs (web pages, files, command output, desktop UI text) are wrapped
-     in escaped delimiters (`frameUntrusted`) so external text cannot break
-     out of tool-output framing.
+     outputs (web pages, files, attachments, MCP tool results, command output,
+     desktop UI text) are wrapped in escaped delimiters (`frameUntrusted`) so
+     external text cannot break out of tool-output framing.
+   - **Safe Frontend Markdown (`js/markdown.js`)**: Assistant replies are
+     rendered purely via DOM node construction (`createElement` / `textContent`)
+     with URL scheme allowlisting (`http:`/`https:` only) — never raw `innerHTML`.
 
 ## Local Deployment Guidance
 

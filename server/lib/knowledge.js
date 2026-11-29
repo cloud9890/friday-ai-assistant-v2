@@ -17,7 +17,7 @@ import path from 'path';
 import { checkIndexPath } from '../security/path-policy.js';
 import { homeDir, desktopDir, documentsDir } from './paths.js';
 import { extractText, isExtractable } from './extract.js';
-import { indexFiles, search, stats } from './vector-store.js';
+import { indexFiles, search, stats, removeSourcesUnder } from './vector-store.js';
 import { getEmbedder, normalizeVector } from './embeddings.js';
 
 const MAX_DEPTH = 12;
@@ -87,7 +87,7 @@ export function walkIndexable(root) {
  *
  * @param {{root: string, embedder?: object, removeMissing?: boolean}} options
  */
-export async function indexFolder({ root, embedder = null, removeMissing = true } = {}) {
+export async function indexFolder({ root, embedder = null, removeMissing = true, visionOcr = false, onProgress = null, signal = null } = {}) {
   const abs = path.resolve(String(root || ''));
   const guard = checkIndexPath(abs);
   if (!guard.ok) return { ok: false, error: guard.reason };
@@ -96,18 +96,26 @@ export async function indexFolder({ root, embedder = null, removeMissing = true 
   if (!stat || !stat.isDirectory()) return { ok: false, error: 'not a folder' };
 
   const embedderInstance = embedder || await getEmbedder();
+  onProgress?.(5, `Scanning ${path.basename(abs)}…`);
   const { files, skippedDirs, capped } = walkIndexable(abs);
+  const total = Math.max(1, files.length);
+  let processed = 0;
+
   const result = await indexFiles({
     files,
     embedder: embedderInstance,
     removeRoot: removeMissing ? abs : null,
     maxFiles: MAX_FILES,
     readText: async (file) => {
-      const extracted = await extractText(file);
+      if (signal?.aborted) throw new Error('Indexing cancelled');
+      processed++;
+      onProgress?.(Math.min(95, Math.round(10 + (processed / total) * 85)), `Indexing ${path.basename(file)} (${processed}/${files.length})`);
+      const extracted = await extractText(file, { visionOcr });
       return extracted.ok ? extracted.text : null;
     }
   });
 
+  onProgress?.(100, `Indexed ${result.indexed.length} updated, ${result.unchanged} unchanged`);
   return {
     ok: true,
     root: abs,
@@ -163,6 +171,13 @@ export async function rankChunks({ chunks, query, embedder, topK = 3, sourcePath
 
 export function knowledgeStats() {
   return stats();
+}
+
+export function removeKnowledgeSource(targetPath) {
+  const resolved = resolveIndexTarget(targetPath);
+  if (!resolved) return { ok: false, error: 'Target path is required.' };
+  const removed = removeSourcesUnder(resolved);
+  return { ok: true, path: resolved, removed };
 }
 
 /** `path:line` citation plus a short excerpt — the done-criterion for Phase B. */

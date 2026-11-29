@@ -234,9 +234,19 @@ function readSourceChunks(absPath) {
   }
 }
 
+/** Tokenizes text for BM25 lexical scoring (keeps identifiers, error codes, filenames). */
+function tokenizeBm25(text) {
+  return String(text || '')
+    .toLowerCase()
+    .split(/[^a-z0-9_.-]+/)
+    .filter(t => t.length >= 2);
+}
+
 /**
- * Brute-force cosine search over every indexed chunk.
- * @returns {Promise<Array<{path, line, start, end, text, score}>>}
+ * Hybrid BM25 + cosine vector search combined with Reciprocal Rank Fusion (RRF).
+ * Only chunks matching the active embedder's vector dimension are scored so
+ * vectors from different embedders are never compared.
+ * @returns {Promise<Array<{path, line, start, end, text, score, vectorScore, lexicalScore}>>}
  */
 export async function search({ query, embedder, topK = 8, minScore = 0 }) {
   const text = String(query || '').trim();
@@ -246,17 +256,79 @@ export async function search({ query, embedder, topK = 8, minScore = 0 }) {
   if (!q.length) return [];
 
   const manifest = loadManifest();
-  const hits = [];
+  const docs = [];
+  let totalLen = 0;
+
   for (const entry of Object.values(manifest.sources)) {
     for (const chunk of readSourceChunks(entry.path)) {
       const v = chunk.vector;
       if (!Array.isArray(v) || v.length !== q.length) continue; // different embedder: never compare
       let dot = 0;
       for (let i = 0; i < q.length; i++) dot += q[i] * v[i];
-      if (dot <= minScore) continue;
-      hits.push({ path: chunk.path, line: chunk.line, start: chunk.start, end: chunk.end, text: chunk.text, score: dot });
+      const tokens = tokenizeBm25(`${path.basename(String(chunk.path || ''))} ${chunk.text}`);
+      totalLen += tokens.length;
+      docs.push({ chunk, vectorScore: dot, tokens });
     }
   }
+
+  if (!docs.length) return [];
+
+  // BM25 lexical scoring (k1=1.5, b=0.75)
+  const qTerms = [...new Set(tokenizeBm25(text))];
+  const N = docs.length;
+  const avgLen = Math.max(1, totalLen / N);
+  const df = new Map();
+  for (const d of docs) {
+    const uniq = new Set(d.tokens);
+    for (const term of qTerms) {
+      if (uniq.has(term)) df.set(term, (df.get(term) || 0) + 1);
+    }
+  }
+
+  const k1 = 1.5;
+  const b = 0.75;
+  for (const d of docs) {
+    if (!qTerms.length) { d.lexicalScore = 0; continue; }
+    const tf = new Map();
+    for (const tok of d.tokens) tf.set(tok, (tf.get(tok) || 0) + 1);
+    let score = 0;
+    const dl = d.tokens.length;
+    for (const term of qTerms) {
+      const f = tf.get(term) || 0;
+      if (!f) continue;
+      const n = df.get(term) || 0;
+      const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+      score += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + b * (dl / avgLen))));
+    }
+    d.lexicalScore = score;
+  }
+
+  // Reciprocal Rank Fusion (RRF, k=60) + preserved positive score semantics
+  const byVector = docs.slice().sort((a, b) => b.vectorScore - a.vectorScore);
+  const byLexical = docs.slice().sort((a, b) => b.lexicalScore - a.lexicalScore);
+  const vecRank = new Map(byVector.map((d, idx) => [d, idx + 1]));
+  const lexRank = new Map(byLexical.map((d, idx) => [d, idx + 1]));
+  const maxLex = byLexical[0]?.lexicalScore || 0;
+
+  const hits = [];
+  for (const d of docs) {
+    if (d.vectorScore <= minScore && d.lexicalScore <= 0) continue;
+    const normLex = maxLex > 0 ? d.lexicalScore / maxLex : 0;
+    const rrf = (1 / (60 + vecRank.get(d))) + (d.lexicalScore > 0 ? (1 / (60 + lexRank.get(d))) : 0);
+    // Blend cosine similarity + normalized lexical match + RRF rank boost
+    const score = +(0.65 * Math.max(0, d.vectorScore) + 0.35 * normLex + rrf * 5).toFixed(6);
+    hits.push({
+      path: d.chunk.path,
+      line: d.chunk.line,
+      start: d.chunk.start,
+      end: d.chunk.end,
+      text: d.chunk.text,
+      score,
+      vectorScore: d.vectorScore,
+      lexicalScore: d.lexicalScore
+    });
+  }
+
   hits.sort((a, b) => b.score - a.score || String(a.path).localeCompare(String(b.path)) || a.line - b.line);
   return hits.slice(0, Math.max(1, topK));
 }
@@ -278,6 +350,27 @@ export function stats() {
       .slice(0, 5)
       .map(e => ({ path: e.path, chunks: e.chunks, indexedAt: e.indexedAt }))
   };
+}
+
+/** Removes one indexed file or every indexed source under a folder prefix. */
+export function removeSourcesUnder(targetPath) {
+  const abs = path.resolve(String(targetPath || ''));
+  if (!abs) return 0;
+  const manifest = loadManifest();
+  const prefix = abs.endsWith(path.sep) ? abs : `${abs}${path.sep}`;
+  let removed = 0;
+  for (const key of Object.keys(manifest.sources)) {
+    const k = path.resolve(key);
+    const match = process.platform === 'win32'
+      ? (k.toLowerCase() === abs.toLowerCase() || k.toLowerCase().startsWith(prefix.toLowerCase()))
+      : (k === abs || k.startsWith(prefix));
+    if (!match) continue;
+    try { fs.rmSync(sourceFilePath(key), { force: true }); } catch { /* ignore */ }
+    delete manifest.sources[key];
+    removed++;
+  }
+  if (removed > 0) saveManifest(manifest);
+  return removed;
 }
 
 /** Wipes the whole index (files + manifest). */

@@ -60,48 +60,65 @@ function clean(text, max = MAX_TEXT_CHARS) {
   return String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-/** Fires the native toast without ever blocking or throwing. */
-function showWindowsToast(title, body) {
-  if (process.platform !== 'win32') return;
+/** Fires a native OS toast/notification without ever blocking or throwing. */
+function showNativeToast(title, body) {
   if (process.env.FRIDAY_NO_TOAST === '1') return; // headless / test runs
   try {
-    const child = execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', TOAST_SCRIPT],
-      {
-        windowsHide: true,
-        timeout: TOAST_TIMEOUT_MS,
-        env: { ...process.env, FRIDAY_NOTIFY_TITLE: title, FRIDAY_NOTIFY_BODY: body }
-      },
-      () => {} // errors are the OS's problem; the HUD channel already carried it
-    );
+    if (process.platform === 'win32') {
+      const child = execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', TOAST_SCRIPT],
+        {
+          windowsHide: true,
+          timeout: TOAST_TIMEOUT_MS,
+          env: { ...process.env, FRIDAY_NOTIFY_TITLE: title, FRIDAY_NOTIFY_BODY: body }
+        },
+        () => {}
+      );
+      child.unref?.();
+      return;
+    }
+    if (process.platform === 'darwin') {
+      const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const child = execFile(
+        'osascript',
+        ['-e', `display notification "${esc(body)}" with title "${esc(title)}"`],
+        { timeout: TOAST_TIMEOUT_MS },
+        () => {}
+      );
+      child.unref?.();
+      return;
+    }
+    // Linux (freedesktop notify-send, best-effort)
+    const child = execFile('notify-send', [title, body], { timeout: TOAST_TIMEOUT_MS }, () => {});
     child.unref?.();
   } catch (e) {
-    console.warn('Windows toast skipped:', e.message);
+    console.warn('Native toast skipped:', e.message);
   }
 }
 
 /**
- * Records a notification and shows a native toast. The id is monotonic, so the
+ * Records a notification and shows a native OS toast. The id is monotonic, so the
  * HUD can ask for "everything newer than N" without ever duplicating or
  * missing one across a reload.
  *
- * @param {{title?: string, body: string, speak?: boolean}} entry
- * @returns {{id: number, ts: string, title: string, body: string, speak: boolean}}
+ * @param {{title?: string, body: string, speak?: boolean, jobId?: string|null}} entry
+ * @returns {{id: number, ts: string, title: string, body: string, speak: boolean, jobId: string|null}}
  */
-export function notify({ title = 'F.R.I.D.A.Y.', body = '', speak = true } = {}) {
+export function notify({ title = 'F.R.I.D.A.Y.', body = '', speak = true, jobId = null } = {}) {
   const store = load();
   const item = {
     id: store.items.reduce((max, n) => Math.max(max, Number(n.id) || 0), 0) + 1,
     ts: new Date().toISOString(),
     title: clean(title, 80) || 'F.R.I.D.A.Y.',
     body: clean(body),
-    speak: Boolean(speak)
+    speak: Boolean(speak),
+    jobId: jobId || null
   };
   store.items.push(item);
   while (store.items.length > MAX_KEPT) store.items.shift();
   persist(store);
-  showWindowsToast(item.title, item.body);
+  showNativeToast(item.title, item.body);
   return item;
 }
 

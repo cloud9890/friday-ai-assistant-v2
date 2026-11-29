@@ -21,6 +21,7 @@
    ========================================================================== */
 
 import { synthesizeSpeech } from './ai-client.js';
+import { stripMarkdownForSpeech } from './markdown.js';
 
 // Anchored at the start: the wake word must lead the utterance. This keeps
 // ambient noise and TV speech ("...on Friday...") from burning API quota.
@@ -71,6 +72,15 @@ export class VoiceEngine {
     this.currentAudioUrl = null;
     this.currentAudioSource = null;
     this.speakToken = 0;
+    this.speechQueue = [];
+    this.drainingQueue = false;
+
+    // Mic mute & push-to-talk state
+    this.micMuted = false;
+    this.pttActive = false;
+    this.pttBuffer = '';
+    this.pttRecorder = null;
+    this.pttChunks = [];
 
     this.initAudioGraph();
     this.initRecognition();
@@ -324,6 +334,13 @@ export class VoiceEngine {
    * runs — the user can change direction mid-reply (barge-in).
    */
   _handleUtterance(transcript) {
+    // In Push-to-Talk mode, everything spoken is treated directly as a command.
+    if (this.pttActive) {
+      this.pttBuffer = (this.pttBuffer ? `${this.pttBuffer} ` : '') + transcript.trim();
+      return;
+    }
+    if (this.micMuted) return;
+
     const match = WAKE_WORD.exec(transcript);
 
     if (this.isSpeaking) {
@@ -384,7 +401,7 @@ export class VoiceEngine {
     return true;
   }
 
-  /* Full manual stop: turns the wake word off (nothing calls this by default). */
+  /* Full manual stop: turns the wake word off. */
   stopListening() {
     this.manualStop = true;
     this.ambientEnabled = false;
@@ -394,23 +411,143 @@ export class VoiceEngine {
     }
     this.disableMic();
     this.isListening = false;
-    this._emit('standby');
+    this._emit(this.micMuted ? 'muted' : 'standby');
+  }
+
+  /** Mute/unmute the always-on wake-word microphone cleanly. */
+  async setMicMuted(muted) {
+    this.micMuted = Boolean(muted);
+    if (this.micMuted) {
+      this.stopListening();
+      this._emit('muted');
+      return true;
+    }
+    const ok = await this.startAmbientListening();
+    if (!ok) this._emit(this.micPermission === 'denied' ? 'denied' : 'standby');
+    return ok;
+  }
+
+  async toggleMicMute() {
+    await this.setMicMuted(!this.micMuted);
+    return this.micMuted;
+  }
+
+  /** Push-to-Talk (hold Ctrl+Space or button): speaks a command directly without wake word. */
+  async startPushToTalk() {
+    if (this.pttActive || !this.sttSupported) return false;
+    this.resumeAudio();
+    this.stopSpeaking();
+    const ok = await this.enableMic();
+    if (!ok) {
+      this._emit(this.micPermission === 'denied' ? 'denied' : 'standby');
+      return false;
+    }
+    this.pttActive = true;
+    this.pttBuffer = '';
+    this.isListening = true;
+    this._emit('ptt');
+
+    if (this.sttMode === 'webspeech' && this.recognition) {
+      this.manualStop = false;
+      if (!this.recognizing) {
+        try { this.recognition.start(); } catch { /* already running */ }
+      }
+    } else if (typeof MediaRecorder !== 'undefined' && this.micStream) {
+      this.pttChunks = [];
+      try {
+        this.pttRecorder = new MediaRecorder(this.micStream);
+        this.pttRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) this.pttChunks.push(e.data); };
+        this.pttRecorder.start();
+      } catch { /* ignore */ }
+    }
+    return true;
+  }
+
+  async stopPushToTalk() {
+    if (!this.pttActive) return;
+    this.pttActive = false;
+
+    let command = this.pttBuffer.trim();
+    this.pttBuffer = '';
+
+    if (this.pttRecorder) {
+      const rec = this.pttRecorder;
+      this.pttRecorder = null;
+      const stopped = new Promise((resolve) => { rec.onstop = resolve; });
+      try { rec.stop(); } catch { /* noop */ }
+      await stopped;
+      const blob = new Blob(this.pttChunks, { type: rec.mimeType || 'audio/webm' });
+      this.pttChunks = [];
+      if (blob.size > 0 && !command) {
+        try {
+          const res = await fetch('/api/stt', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+          if (res.ok) {
+            const data = await res.json();
+            command = String(data.text || '').trim();
+          }
+        } catch { /* ignore */ }
+      }
+    }
+
+    if (this.micMuted) {
+      this.stopListening();
+    } else {
+      this._emit(this.ambientEnabled ? 'ambient' : 'standby');
+    }
+
+    if (command && typeof this.onTranscriptCallback === 'function') {
+      this._emit('thinking');
+      this.onTranscriptCallback(command);
+    }
   }
 
   /* ------------------------------------------------------------------- TTS */
   async speak(text) {
     if (!this.voiceOutputEnabled || !text) return;
+    const clean = stripMarkdownForSpeech(text);
+    if (!clean) return;
+    this.stopSpeaking();
     const token = ++this.speakToken;
-    this.resumeAudio();
+    this.speechQueue = [clean];
+    this._drainSpeechQueue(token);
+  }
 
+  /** Queues a finished sentence during SSE streaming so voice begins immediately. */
+  enqueueSpeech(sentence) {
+    if (!this.voiceOutputEnabled || !sentence) return;
+    const clean = stripMarkdownForSpeech(sentence);
+    if (!clean) return;
+    this.speechQueue.push(clean);
+    if (!this.drainingQueue) {
+      const token = this.speakToken || ++this.speakToken;
+      this._drainSpeechQueue(token);
+    }
+  }
+
+  async _drainSpeechQueue(token) {
+    if (this.drainingQueue) return;
+    this.drainingQueue = true;
+    this.resumeAudio();
     try {
-      const blob = await synthesizeSpeech(text);
-      if (token !== this.speakToken) return;
-      await this._playBlob(blob, token);
-    } catch (e) {
-      if (token !== this.speakToken) return;
-      console.warn('ElevenLabs TTS unavailable, using browser speech:', e && e.message);
-      this._speakWebSpeech(text, token);
+      while (this.speechQueue.length > 0 && token === this.speakToken && this.voiceOutputEnabled) {
+        const next = this.speechQueue.shift();
+        if (!next) continue;
+        try {
+          const blob = await synthesizeSpeech(next);
+          if (token !== this.speakToken) break;
+          await this._playBlob(blob, token);
+        } catch (e) {
+          if (token !== this.speakToken) break;
+          console.warn('ElevenLabs TTS unavailable, using browser speech:', e && e.message);
+          await this._speakWebSpeech(next, token);
+        }
+      }
+    } finally {
+      this.drainingQueue = false;
+      if (token === this.speakToken) {
+        this.isSpeaking = false;
+        this._emit(this.micMuted ? 'muted' : (this.ambientEnabled ? 'ambient' : 'standby'));
+      }
     }
   }
 
@@ -466,33 +603,33 @@ export class VoiceEngine {
   }
 
   _speakWebSpeech(text, token) {
-    if (!this.synthesis) { this.isSpeaking = false; this._emit('ambient'); return; }
-    this.synthesis.cancel();
-
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.pitch = 1.05;
-    utterance.rate = 1.05;
-    utterance.onstart = () => {
-      if (token === this.speakToken) { this.isSpeaking = true; this._emit('speaking'); }
-    };
-    utterance.onend = () => {
-      if (token === this.speakToken) { this.isSpeaking = false; this._emit('ambient'); }
-    };
-    utterance.onerror = () => {
-      if (token === this.speakToken) { this.isSpeaking = false; this._emit('ambient'); }
-    };
-    this.synthesis.speak(utterance);
+    if (!this.synthesis) {
+      this.isSpeaking = false;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.pitch = 1.05;
+      utterance.rate = 1.05;
+      utterance.onstart = () => {
+        if (token === this.speakToken) { this.isSpeaking = true; this._emit('speaking'); }
+      };
+      utterance.onend = () => resolve();
+      utterance.onerror = () => resolve();
+      this.synthesis.speak(utterance);
+    });
   }
 
   stopSpeaking() {
     this.speakToken++;
+    this.speechQueue = [];
     if (this.currentAudio) {
       try { this.currentAudio.pause(); } catch (e) { /* noop */ }
     }
     this._cleanupAudio();
     if (this.synthesis) this.synthesis.cancel();
     this.isSpeaking = false;
-    this._emit('ambient');
+    this._emit(this.micMuted ? 'muted' : (this.ambientEnabled ? 'ambient' : 'standby'));
   }
 
   _cleanupAudio() {

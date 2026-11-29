@@ -13,6 +13,7 @@
 
 import { createProviders, createChat } from './server/lib/providers.js';
 import { sendJson, sendBodyError, readJsonBody, readRawBody } from './server/lib/http-utils.js';
+import { applySettingsToEnv } from './server/lib/settings.js';
 import { installOriginGuard } from './server/middleware/origin-guard.js';
 import { installApiAuth } from './server/middleware/api-auth.js';
 
@@ -21,19 +22,15 @@ const GROQ_STT_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const UPSTREAM_AUDIO_TIMEOUT_MS = 30_000;
 
 export default function fridayAiPlugin(env = {}) {
-  const { PROVIDERS, providerOrder, primaryProvider, fallbackProvider } = createProviders(env);
-  const chat = createChat(env);
-
-  const elevenKey = (env.ELEVENLABS_API_KEY || '').trim();
-  const elevenVoice = env.ELEVENLABS_VOICE_ID || 'EXAVITQu4vr4xnSDxMaL';
-  const elevenModel = env.ELEVENLABS_MODEL || 'eleven_multilingual_v2';
-
-  // Speech-to-text rides on a Groq key, because OpenRouter exposes no audio
-  // transcription endpoint. Optional: voice input degrades if it is absent.
-  const sttKey = (env.GROQ_API_KEY || '').trim();
-  const sttModel = env.STT_MODEL || 'whisper-large-v3-turbo';
+  function effectiveEnv() {
+    return applySettingsToEnv(env);
+  }
 
   async function handleHealth(req, res) {
+    const cur = effectiveEnv();
+    const { PROVIDERS, primaryProvider, fallbackProvider } = createProviders(cur);
+    const elevenKey = (cur.ELEVENLABS_API_KEY || '').trim();
+    const sttKey = (cur.GROQ_API_KEY || '').trim();
     sendJson(res, 200, {
       ok: true,
       provider: primaryProvider,
@@ -61,6 +58,7 @@ export default function fridayAiPlugin(env = {}) {
     const controller = new AbortController();
     res.on('close', () => { if (!res.writableFinished) controller.abort(); });
 
+    const chat = createChat(effectiveEnv());
     const result = await chat({ messages, max_tokens, temperature, signal: controller.signal });
     if (!result.ok) return sendJson(res, 502, { error: result.error });
 
@@ -74,6 +72,11 @@ export default function fridayAiPlugin(env = {}) {
 
   async function handleTts(req, res) {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+
+    const cur = effectiveEnv();
+    const elevenKey = (cur.ELEVENLABS_API_KEY || '').trim();
+    const elevenVoice = cur.ELEVENLABS_VOICE_ID || 'EXAVITQu4vr4xnSDxMaL';
+    const elevenModel = cur.ELEVENLABS_MODEL || 'eleven_multilingual_v2';
 
     let body;
     try { body = await readJsonBody(req, 2_000_000); } catch (e) { return sendBodyError(res, e); }
@@ -105,6 +108,9 @@ export default function fridayAiPlugin(env = {}) {
 
   async function handleStt(req, res) {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+    const cur = effectiveEnv();
+    const sttKey = (cur.GROQ_API_KEY || '').trim();
+    const sttModel = cur.STT_MODEL || 'whisper-large-v3-turbo';
     if (!sttKey) return sendJson(res, 503, { error: 'GROQ_API_KEY is not configured on the server' });
 
     let audio;

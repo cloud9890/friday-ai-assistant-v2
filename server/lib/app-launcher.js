@@ -101,12 +101,46 @@ export function findAppShortcut(appName) {
   return null;
 }
 
+const MAC_APP_NAMES = {
+  'notepad.exe': 'TextEdit',
+  'calc.exe': 'Calculator',
+  'code': 'Visual Studio Code',
+  'chrome.exe': 'Google Chrome',
+  'explorer.exe': 'Finder'
+};
+
+const LINUX_BINARIES = {
+  'notepad.exe': 'gedit',
+  'calc.exe': 'gnome-calculator',
+  'code': 'code',
+  'chrome.exe': 'google-chrome',
+  'explorer.exe': 'xdg-open'
+};
+
 export function launchInInteractiveSession(target) {
   return new Promise((resolve) => {
+    const val = String(target);
+    if (process.platform === 'darwin') {
+      const isUrl = /^https?:\/\//i.test(val);
+      const args = isUrl ? [val] : ['-a', MAC_APP_NAMES[val.toLowerCase()] || val];
+      execFile('open', args, { timeout: 10000 }, (err) => resolve(!err));
+      return;
+    }
+    if (process.platform !== 'win32') {
+      if (/^https?:\/\//i.test(val)) {
+        execFile('xdg-open', [val], { timeout: 10000 }, (err) => resolve(!err));
+        return;
+      }
+      const bin = LINUX_BINARIES[val.toLowerCase()] || val.replace(/\.exe$/i, '');
+      const args = bin === 'xdg-open' ? [homeDir] : [];
+      execFile(bin, args, { timeout: 10000 }, (err) => resolve(!err));
+      return;
+    }
+
     // UWP apps launch through the shell: namespace via explorer.
-    if (String(target).startsWith('shell:')) {
-      execFile('explorer.exe', [target], { timeout: 10000 }, (err) => {
-        if (err) console.warn(`  ❌ Launch failed for "${target}":`, err.message);
+    if (val.startsWith('shell:')) {
+      execFile('explorer.exe', [val], { timeout: 10000 }, (err) => {
+        if (err) console.warn(`  ❌ Launch failed for "${val}":`, err.message);
         resolve(!err);
       });
       return;
@@ -119,16 +153,16 @@ export function launchInInteractiveSession(target) {
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:FRIDAY_LAUNCH'],
-      { timeout: 10000, windowsHide: true, env: { ...process.env, FRIDAY_LAUNCH: String(target) } },
+      { timeout: 10000, windowsHide: true, env: { ...process.env, FRIDAY_LAUNCH: val } },
       (err) => {
         if (err) {
-          console.warn(`  ❌ Launch failed for "${target}":`, err.message);
+          console.warn(`  ❌ Launch failed for "${val}":`, err.message);
           // Last resort: let the shell namespace open the path (still argv-only).
-          execFile('explorer.exe', [String(target)], { timeout: 10000 }, (err2) => {
+          execFile('explorer.exe', [val], { timeout: 10000 }, (err2) => {
             resolve(!err2);
           });
         } else {
-          console.log(`  ✅ Launched: "${target}"`);
+          console.log(`  ✅ Launched: "${val}"`);
           resolve(true);
         }
       }

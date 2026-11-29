@@ -32,7 +32,8 @@ test('registry resolves policy hints and descriptions per skill', () => {
   const hints = policyHints('create_folder', { name: 'demo', parent: 'desktop' });
   assert.ok(hints.__targetPath.endsWith('demo'));
   assert.deepEqual(policyHints('fetch_system_status', {}), {});
-  assert.match(describe('delete_path', { name: 'x', parent: 'desktop' }), /Permanently delete "x"/);
+  assert.match(describe('delete_path', { name: 'x', parent: 'desktop' }), /"x".*soft-trash/i);
+  assert.match(describe('delete_path', { name: 'x', parent: 'desktop', permanent: true }), /Permanently delete "x"/);
 });
 
 test('unknown skills resolve to null so the kernel can fail closed', () => {

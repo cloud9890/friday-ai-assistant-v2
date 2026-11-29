@@ -12,9 +12,11 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { nextOccurrence } from './schedule-time.js';
 
 const JOBS_FILE = path.join(process.cwd(), 'data', 'jobs.json');
 const MAX_JOBS = 200;
+const MAX_HISTORY = 100;
 const MAX_TEXT_CHARS = 300;
 const DONE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // keep finished jobs two weeks
 const DEFAULT_TICK_MS = 15000;
@@ -22,9 +24,12 @@ const DEFAULT_TICK_MS = 15000;
 function load() {
   try {
     const parsed = JSON.parse(fs.readFileSync(JOBS_FILE, 'utf8'));
-    return { jobs: Array.isArray(parsed.jobs) ? parsed.jobs : [] };
+    return {
+      jobs: Array.isArray(parsed.jobs) ? parsed.jobs : [],
+      history: Array.isArray(parsed.history) ? parsed.history : []
+    };
   } catch {
-    return { jobs: [] };
+    return { jobs: [], history: [] };
   }
 }
 
@@ -62,14 +67,12 @@ export function prune(jobs, now = Date.now()) {
 
 /**
  * Creates a pending job. `at` is an ISO 8601 timestamp.
+ * Optional `recurrence` ('daily' | 'weekdays' | 'hourly' | 'every_N_hours' | 'every_N_minutes')
+ * causes the job to automatically reschedule itself after firing.
  *
- * A job is either a plain reminder (spoken at fire time) or a scheduled
- * capability: `action` carries `{ skill, args }` that the kernel certified at
- * CREATION time and will re-authorise at FIRE time (see vite-plugin-agent.js).
- *
- * @param {{text: string, at: string, kind?: string, action?: {skill: string, args: object}|null}} spec
+ * @param {{text: string, at: string, kind?: string, recurrence?: string|null, action?: {skill: string, args: object}|null}} spec
  */
-export function scheduleJob({ text, at, kind = 'reminder', action = null } = {}) {
+export function scheduleJob({ text, at, kind = 'reminder', recurrence = null, action = null } = {}) {
   const store = load();
   const job = {
     id: makeId(),
@@ -78,7 +81,9 @@ export function scheduleJob({ text, at, kind = 'reminder', action = null } = {})
     at: new Date(at).toISOString(),
     createdAt: new Date().toISOString(),
     status: 'pending',
-    firedAt: null
+    firedAt: null,
+    recurrence: recurrence || null,
+    runCount: 0
   };
   if (action && typeof action.skill === 'string' && action.skill.trim()) {
     job.action = {
@@ -89,6 +94,42 @@ export function scheduleJob({ text, at, kind = 'reminder', action = null } = {})
   store.jobs = prune([...store.jobs, job]);
   persist(store);
   return job;
+}
+
+/** Snoozes a pending or recently-fired job by `minutes` (clamped 1..1440). */
+export function snoozeJob(id, minutes = 10, now = Date.now()) {
+  const mins = Math.max(1, Math.min(1440, Math.round(Number(minutes) || 10)));
+  const store = load();
+  const job = store.jobs.find(j => j.id === String(id || ''));
+  if (!job || job.status === 'cancelled') return null;
+  job.status = 'pending';
+  job.at = new Date(now + mins * 60_000).toISOString();
+  job.snoozedAt = new Date(now).toISOString();
+  persist(store);
+  return job;
+}
+
+/** Appends a run-history entry (newest first) for visibility in the HUD. */
+export function recordJobHistory(entry = {}) {
+  const store = load();
+  const record = {
+    id: `run_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    jobId: entry.jobId || null,
+    kind: entry.kind || 'reminder',
+    text: clean(entry.text || ''),
+    skill: entry.skill || null,
+    status: entry.status || 'done',
+    summary: clean(entry.summary || '', 400),
+    ranAt: entry.ranAt || new Date().toISOString()
+  };
+  store.history = [record, ...(store.history || [])].slice(0, MAX_HISTORY);
+  persist(store);
+  return record;
+}
+
+export function listJobHistory(limit = 30) {
+  const max = Math.max(1, Math.min(MAX_HISTORY, Number(limit) || 30));
+  return (load().history || []).slice(0, max);
 }
 
 /** Pending jobs, soonest first. */
@@ -141,12 +182,37 @@ export function cancelJobsByText(text) {
 export function tick(now = Date.now()) {
   const store = load();
   const due = [];
+  const firedIso = new Date(now).toISOString();
   for (const job of store.jobs) {
     if (job.status !== 'pending') continue;
     if (Date.parse(job.at) <= now) {
-      job.status = 'fired';
-      job.firedAt = new Date(now).toISOString();
-      due.push(job);
+      const firedSnapshot = { ...job, status: 'fired', firedAt: firedIso };
+      job.firedAt = firedIso;
+      job.runCount = (Number(job.runCount) || 0) + 1;
+      if (job.recurrence) {
+        const next = nextOccurrence(job.at, job.recurrence, now);
+        if (next) {
+          job.at = next.toISOString();
+          job.status = 'pending';
+        } else {
+          job.status = 'fired';
+        }
+      } else {
+        job.status = 'fired';
+      }
+      if (!job.action) {
+        store.history = [{
+          id: `run_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+          jobId: job.id,
+          kind: job.kind,
+          text: job.text,
+          skill: null,
+          status: 'fired',
+          summary: job.text,
+          ranAt: firedIso
+        }, ...(store.history || [])].slice(0, MAX_HISTORY);
+      }
+      due.push(firedSnapshot);
     }
   }
   if (due.length) {

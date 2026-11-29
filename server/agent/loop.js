@@ -10,8 +10,29 @@ import { authorize, RISK } from '../security/kernel.js';
 import { auditEvent } from '../security/audit.js';
 import { TOOLS, SYSTEM_PROMPT } from './tools.js';
 import { policyHints, describe, executeSkill } from '../skills/registry.js';
+import { getMcpOpenAITools, parseMcpToolName, invokeMcpTool } from '../lib/mcp-client.js';
+import { runVisionAnalysis } from '../lib/vision-proxy.js';
 import { memoryContextBlock } from '../memory/context.js';
 import { appendEpisode } from '../memory/store.js';
+
+function allTools() {
+  const mcp = getMcpOpenAITools();
+  return mcp.length ? [...TOOLS, ...mcp] : TOOLS;
+}
+
+function describeTool(name, args) {
+  const mcp = parseMcpToolName(name);
+  if (mcp) return `Run MCP tool "${mcp.tool}" on server "${mcp.server}".`;
+  return describe(name, args);
+}
+
+async function runTool(name, args, hints, ctx) {
+  if (parseMcpToolName(name)) {
+    const res = await invokeMcpTool(name, args);
+    return res.isError ? `MCP error: ${res.text}` : res.text;
+  }
+  return executeSkill(name, args, hints, ctx);
+}
 
 // 16 lets a full browser chain breathe: navigate -> read -> click -> read ->
 // type -> read -> verify still leaves room for retries with fresh reads.
@@ -120,7 +141,7 @@ async function processBatch(chat, messages, batch, batchIndex, actions, onEvent,
           tool: name,
           args: cleanArgs,
           risk: decision.risk,
-          description: describe(name, cleanArgs)
+          description: describeTool(name, cleanArgs)
         }
       };
     }
@@ -128,7 +149,7 @@ async function processBatch(chat, messages, batch, batchIndex, actions, onEvent,
     let result;
     try {
       onEvent?.({ type: 'tool', name });
-      result = await executeSkill(name, cleanArgs, hints, { chat, screenFrame, signal });
+      result = await runTool(name, cleanArgs, hints, { chat, screenFrame, signal });
       onEvent?.({ type: 'toolDone', name, summary: trimToolResult(result, 200) || 'done' });
     } catch (e) {
       result = `Error executing tool: ${e.message}`;
@@ -172,7 +193,21 @@ function intentBooster(userText) {
     || /\b(schedule|automate)\b[^.]*\b(backup|index|check|scan|report|summar)/.test(t)
     || /\b(at|by) \d{1,2}(:\d{2})?\s*(am|pm)\b[^.]*\b(index|check|scan|search|report|list)\b/.test(t);
   if (isScheduledTask) {
-    return { role: 'system', content: 'Directive: the user wants a read-only tool to RUN ON ITS OWN at a future time. Call schedule_task with "skill" (the read-only tool, e.g. index_folder, search_knowledge, fetch_battery_status) and "args" (its arguments), plus a time: delay_minutes, or get_current_time first then "when" as an ISO 8601 date-time. Scheduled tasks run once (one-shot, not recurring yet — be honest if they asked for a recurring schedule). Only read-only tools can be scheduled; Boss approves it now. Do not answer from text alone.' };
+    return { role: 'system', content: 'Directive: the user wants a read-only tool to RUN ON ITS OWN at a future time. Call schedule_task with "skill" (e.g. daily_briefing, index_folder, search_knowledge, fetch_battery_status, git_summary) and "args", plus a time (delay_minutes or get_current_time + ISO "when"), and optional "recurrence" ("daily", "weekdays", "hourly", "every 2 hours"). Only read-only schedulable tools can be scheduled; Boss approves it once now. Do not answer from text alone.' };
+  }
+
+  // --- Daily briefing, Directives, Undo Delete, Clipboard ---
+  if (/\b(daily briefing|brief me|morning briefing|give me (my |a )?briefing)\b/.test(t)) {
+    return { role: 'system', content: 'Directive: call daily_briefing now and present the returned briefing concisely to Boss.' };
+  }
+  if (/\b(undo (the )?(delete|deletion)|restore (the )?(deleted|trashed)|recover (the )?deleted)\b/.test(t)) {
+    return { role: 'system', content: 'Directive: call restore_deleted_file to recover the deleted item from soft-trash.' };
+  }
+  if (/\b(what('s| is) (on|in) my clipboard|read my clipboard|summari[sz]e (what i copied|my clipboard)|format (what i copied|my clipboard))\b/.test(t)) {
+    return { role: 'system', content: 'Directive: call read_clipboard first, then answer Boss based on the returned text.' };
+  }
+  if (/\b(add|log|create|list|show|complete|check off|remove)\b[^.]*\bdirectives?\b/.test(t)) {
+    return { role: 'system', content: 'Directive: call manage_directives with the appropriate action ("list", "add", "complete", or "delete").' };
   }
 
   // "remember that...", "note down...", "keep in mind..." (memory writes)
@@ -229,12 +264,60 @@ function intentBooster(userText) {
 }
 
 /**
+ * Formats pasted/dropped multimodal attachments (images and text documents)
+ * into framed context for the current turn. Images are analyzed with the
+ * vision model and also bound as the turn's effective screenFrame.
+ */
+async function buildAttachmentContext(attachments, userPrompt, visionFn) {
+  if (!Array.isArray(attachments) || attachments.length === 0) {
+    return { blocks: [], firstImage: null };
+  }
+  const blocks = [];
+  let firstImage = null;
+
+  for (const att of attachments.slice(0, 5)) {
+    if (!att || typeof att !== 'object') continue;
+    const name = String(att.name || 'attachment').slice(0, 120);
+    if (att.kind === 'image' && typeof att.dataUrl === 'string' && att.dataUrl.startsWith('data:image/')) {
+      if (!firstImage) firstImage = att.dataUrl;
+      try {
+        const vRes = await visionFn({
+          image_url: att.dataUrl,
+          text: userPrompt || 'Describe this attached image accurately, including any visible text, code, or errors.',
+          system_prompt: 'You are F.R.I.D.A.Y. vision analysis. Describe the attached image accurately and concisely, transcribing visible text or errors faithfully.'
+        });
+        const desc = String(vRes?.choices?.[0]?.message?.content || '').trim();
+        if (desc) {
+          blocks.push(`[Attached image: ${name}]\n${frameUntrusted(desc)}`);
+        }
+      } catch (e) {
+        blocks.push(`[Attached image: ${name} — vision analysis failed: ${e.message}]`);
+      }
+    } else if (typeof att.text === 'string' && att.text.trim()) {
+      const clipped = att.text.slice(0, 16000);
+      blocks.push(`[Attached file: ${name}]\n${frameUntrusted(clipped)}`);
+    }
+  }
+  return { blocks, firstImage };
+}
+
+/**
  * Runs one agent turn.
- * @param {{chat: Function, messages: Array, confirmToken?: string, cancelToken?: string, screenFrame?: string}} params
+ * @param {{chat: Function, messages: Array, confirmToken?: string, cancelToken?: string, screenFrame?: string, attachments?: Array}} params
  *   messages: prior user/assistant turns (the system prompt is prepended here).
  * @returns {{reply, provider, model, actions} | {pending, provider, actions}}
  */
-export async function runAgentTurn({ chat, messages, confirmToken = null, cancelToken = null, screenFrame = null, onEvent = null, signal = null }) {
+export async function runAgentTurn({
+  chat,
+  messages,
+  confirmToken = null,
+  cancelToken = null,
+  screenFrame = null,
+  attachments = null,
+  onEvent = null,
+  signal = null,
+  visionFn = runVisionAnalysis
+}) {
   gcPending();
 
   let actions = [];
@@ -287,7 +370,7 @@ export async function runAgentTurn({ chat, messages, confirmToken = null, cancel
         let result;
         try {
           onEvent?.({ type: 'tool', name });
-          result = await executeSkill(name, execArgs, hints, { chat, screenFrame, signal });
+          result = await runTool(name, execArgs, hints, { chat, screenFrame, signal });
           onEvent?.({ type: 'toolDone', name, summary: trimToolResult(result, 200) || 'done' });
         } catch (e) {
           result = `Error executing tool: ${e.message}`;
@@ -313,12 +396,31 @@ export async function runAgentTurn({ chat, messages, confirmToken = null, cancel
   }
 
   // ---- Fresh turn --------------------------------------------------------
-  const lastUser = [...messages].reverse().find(m => m.role === 'user');
+  const cloned = messages.map(m => ({ ...m }));
+  const lastUserIdx = (() => {
+    for (let i = cloned.length - 1; i >= 0; i--) {
+      if (cloned[i]?.role === 'user') return i;
+    }
+    return -1;
+  })();
+  const lastUser = lastUserIdx >= 0 ? cloned[lastUserIdx] : null;
+
+  let effectiveScreenFrame = screenFrame;
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    onEvent?.({ type: 'tool', name: 'analyze_attachments' });
+    const { blocks, firstImage } = await buildAttachmentContext(attachments, lastUser?.content || '', visionFn);
+    if (!effectiveScreenFrame && firstImage) effectiveScreenFrame = firstImage;
+    if (blocks.length && lastUser) {
+      lastUser.content = `${lastUser.content}\n\n${blocks.join('\n\n')}`;
+    }
+    onEvent?.({ type: 'toolDone', name: 'analyze_attachments', summary: `${attachments.length} attachment(s) processed` });
+  }
+
   const full = [{ role: 'system', content: SYSTEM_PROMPT + memoryContextBlock() }];
   const booster = lastUser && intentBooster(lastUser.content);
   if (booster) full.push(booster);
-  full.push(...messages);
-  const result = await reasonLoop(chat, full, actions, onEvent, screenFrame, signal, lastUser?.content || null);
+  full.push(...cloned);
+  const result = await reasonLoop(chat, full, actions, onEvent, effectiveScreenFrame, signal, lastUser?.content || null);
 
   // Log the exchange to episodic memory so future turns remember it.
   if (result.reply && lastUser && !result.aborted) appendEpisode({ user: lastUser.content, reply: result.reply });
@@ -332,7 +434,7 @@ async function reasonLoop(chat, messages, actions, onEvent, screenFrame, signal,
     if (signal?.aborted) return { reply: 'Stopped, Boss.', provider: 'system', model: '', actions, aborted: true };
     const result = await chat({
       messages,
-      tools: TOOLS,
+      tools: allTools(),
       max_tokens: 1500,
       temperature: 0.6,
       signal,

@@ -23,19 +23,36 @@ export const DEFAULT_TIMEOUT_MS = 30000;
  *
  * @returns {Promise<{ok: boolean, code: number|null, message: string|null, notFound: boolean}>}
  */
-export function zipFolder({ source, zipPath, timeoutMs = DEFAULT_TIMEOUT_MS, execFileImpl = execFile } = {}) {
+export function zipFolder({ source, zipPath, timeoutMs = DEFAULT_TIMEOUT_MS, execFileImpl = execFile, platform = process.platform } = {}) {
   return new Promise((resolve) => {
     execFileImpl(
       'tar',
       ['-a', '-c', '-f', zipPath, '-C', source, '.'],
       { timeout: timeoutMs, windowsHide: true, shell: false, maxBuffer: 200000 },
       (err, stdout, stderr) => {
-        resolve({
-          ok: !err,
-          code: err ? (typeof err.code === 'number' ? err.code : null) : 0,
-          message: err ? String(err.message || stderr || '') : String(stdout || ''),
-          notFound: Boolean(err && err.code === 'ENOENT')
-        });
+        if (!err || platform === 'win32' || execFileImpl !== execFile) {
+          resolve({
+            ok: !err,
+            code: err ? (typeof err.code === 'number' ? err.code : null) : 0,
+            message: err ? String(err.message || stderr || '') : String(stdout || ''),
+            notFound: Boolean(err && err.code === 'ENOENT')
+          });
+          return;
+        }
+        // Fallback on macOS/Linux where GNU tar lacks `-a` zip support: use `zip -r`.
+        execFileImpl(
+          'zip',
+          ['-r', '-q', zipPath, '.'],
+          { cwd: source, timeout: timeoutMs, windowsHide: true, shell: false, maxBuffer: 200000 },
+          (err2, stdout2, stderr2) => {
+            resolve({
+              ok: !err2,
+              code: err2 ? (typeof err2.code === 'number' ? err2.code : null) : 0,
+              message: err2 ? String(err2.message || stderr2 || '') : String(stdout2 || ''),
+              notFound: Boolean(err2 && err2.code === 'ENOENT')
+            });
+          }
+        );
       }
     );
   });

@@ -30,7 +30,7 @@ export const MAX_ARG_CHARS = 500;
  * manage disks/users/services/registry (system-level and irreversible), or they
  * fetch network content outside the audited network policy.
  */
-const DENY_VERBS = new Set([
+export const DENY_VERBS = new Set([
   // shells and script hosts — these ARE arbitrary execution
   'cmd', 'powershell', 'pwsh', 'bash', 'sh', 'zsh', 'wsl',
   'wt', 'windowsterminal', 'conhost', 'openconsole',
