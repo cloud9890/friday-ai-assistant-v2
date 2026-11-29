@@ -18,6 +18,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { chunkText, CHUNK_DEFAULTS } from './chunker.js';
 import { normalizeVector } from './embeddings.js';
+import { readJsonFile, writeTextAtomic } from './json-store.js';
 
 const INDEX_DIR = path.join(process.cwd(), 'data', 'index');
 const SOURCES_DIR = path.join(INDEX_DIR, 'sources');
@@ -44,24 +45,18 @@ function emptyManifest() {
 }
 
 export function loadManifest() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(MANIFEST_FILE, 'utf8'));
-    return {
-      version: parsed.version || MANIFEST_VERSION,
-      embedder: parsed.embedder || null,
-      sources: (parsed.sources && typeof parsed.sources === 'object') ? parsed.sources : {},
-      updatedAt: parsed.updatedAt || null
-    };
-  } catch {
-    return emptyManifest();
-  }
+  const parsed = readJsonFile(MANIFEST_FILE, null);
+  if (!parsed || typeof parsed !== 'object') return emptyManifest();
+  return {
+    version: parsed.version || MANIFEST_VERSION,
+    embedder: parsed.embedder || null,
+    sources: (parsed.sources && typeof parsed.sources === 'object') ? parsed.sources : {},
+    updatedAt: parsed.updatedAt || null
+  };
 }
 
 function writeAtomic(file, contents) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, contents, 'utf8');
-  fs.renameSync(tmp, file);
+  writeTextAtomic(file, contents);
 }
 
 function saveManifest(manifest) {

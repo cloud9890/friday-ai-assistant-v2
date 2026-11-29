@@ -10,11 +10,10 @@
        trail + untrusted-output framing before execution.
    ========================================================================== */
 
-import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
-import crypto from 'crypto';
 import { DENY_VERBS } from '../security/command-policy.js';
+import { readJsonFile, writeJsonAtomic } from './json-store.js';
 
 const RPC_TIMEOUT_MS = 20000;
 const NAME_RE = /^[a-zA-Z0-9_-]{1,40}$/;
@@ -26,20 +25,12 @@ function configFile() {
 }
 
 function loadConfig() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(configFile(), 'utf8'));
-    return { servers: Array.isArray(parsed.servers) ? parsed.servers : [] };
-  } catch {
-    return { servers: [] };
-  }
+  const parsed = readJsonFile(configFile(), {});
+  return { servers: Array.isArray(parsed?.servers) ? parsed.servers : [] };
 }
 
 function persistConfig(cfg) {
-  const file = configFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(configFile(), cfg);
 }
 
 /** Validates an MCP server entry before storing or spawning. */

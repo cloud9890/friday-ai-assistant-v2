@@ -5,9 +5,9 @@
    no saved routine can bypass app or network restrictions.
    ========================================================================== */
 
-import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { readJsonFile, writeJsonAtomic } from './json-store.js';
 
 const MAX_ROUTINES = 50;
 const MAX_STEPS = 20;
@@ -17,20 +17,12 @@ function routinesFile() {
 }
 
 function load() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(routinesFile(), 'utf8'));
-    return { routines: Array.isArray(parsed.routines) ? parsed.routines : [] };
-  } catch {
-    return { routines: [] };
-  }
+  const parsed = readJsonFile(routinesFile(), {});
+  return { routines: Array.isArray(parsed?.routines) ? parsed.routines : [] };
 }
 
 function persist(store) {
-  const file = routinesFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(routinesFile(), store);
 }
 
 function slug(name) {

@@ -2,7 +2,7 @@
    F.R.I.D.A.Y. // UI MANAGER — chat stream + markdown + voice status rendering
    ========================================================================== */
 
-import { renderMarkdown } from './js/markdown.js';
+import { renderMarkdown } from './markdown.js';
 
 export class UIManager {
   constructor() {

@@ -4,9 +4,11 @@
 
 import { execFile } from 'child_process';
 import fs from 'fs';
-import path from 'path';
+import { fileURLToPath } from 'url';
 import { RISK, CONFIRMATION, PERMISSION } from '../security/risk.js';
 import { runPowerShellScript } from './helpers.js';
+
+const VOLUME_SCRIPT_PATH = fileURLToPath(new URL('../lib/volume.ps1', import.meta.url));
 
 function tryCmd(cmd, args) {
   return new Promise((resolve) => {
@@ -39,7 +41,7 @@ export default {
       if (action === 'volume-up') arg = 'up';
       else if (action === 'volume-down') arg = 'down';
       else if (action === 'volume-set') arg = 'set';
-      const scriptPath = path.join(process.cwd(), 'volume.ps1');
+      const scriptPath = VOLUME_SCRIPT_PATH;
       if (!fs.existsSync(scriptPath)) return 'Error: volume control script is missing on the server.';
       runPowerShellScript(scriptPath, [arg, String(amount)]);
       return `System volume adjusted (${action}${args.amount !== undefined ? ` ${amount}` : ''}).`;

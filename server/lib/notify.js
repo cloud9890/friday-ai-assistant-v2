@@ -9,10 +9,9 @@
    throw and never block — the HUD channel is the reliable path.
    ========================================================================== */
 
-import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
 import { execFile } from 'child_process';
+import { readJsonFile, writeJsonAtomic } from './json-store.js';
 
 const NOTIFY_FILE = path.join(process.cwd(), 'data', 'notifications.json');
 const MAX_KEPT = 100;
@@ -35,20 +34,13 @@ $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\power
 `;
 
 function load() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(NOTIFY_FILE, 'utf8'));
-    return { items: Array.isArray(parsed.items) ? parsed.items : [] };
-  } catch {
-    return { items: [] };
-  }
+  const parsed = readJsonFile(NOTIFY_FILE, {});
+  return { items: Array.isArray(parsed?.items) ? parsed.items : [] };
 }
 
 function persist(store) {
   try {
-    fs.mkdirSync(path.dirname(NOTIFY_FILE), { recursive: true });
-    const tmp = `${NOTIFY_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-    fs.renameSync(tmp, NOTIFY_FILE);
+    writeJsonAtomic(NOTIFY_FILE, store);
     return true;
   } catch (e) {
     console.warn('Notification persist failed:', e.message);

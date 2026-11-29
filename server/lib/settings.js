@@ -6,9 +6,8 @@
    API keys NEVER live here — they stay strictly in server-side .env.
    ========================================================================== */
 
-import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
+import { readJsonFile, writeJsonAtomic } from './json-store.js';
 
 const ALLOWED_PROVIDERS = new Set(['openrouter', 'groq', 'ollama']);
 
@@ -31,15 +30,12 @@ function settingsFile() {
 }
 
 export function loadSettings() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-    const out = { ...DEFAULTS, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
-    out.primaryProvider = out.primaryProvider || out.aiProvider || null;
-    out.aiProvider = out.primaryProvider;
-    return out;
-  } catch {
-    return { ...DEFAULTS };
-  }
+  const parsed = readJsonFile(settingsFile(), null);
+  if (!parsed || typeof parsed !== 'object') return { ...DEFAULTS };
+  const out = { ...DEFAULTS, ...parsed };
+  out.primaryProvider = out.primaryProvider || out.aiProvider || null;
+  out.aiProvider = out.primaryProvider;
+  return out;
 }
 
 export function saveSettings(patch = {}) {
@@ -96,11 +92,7 @@ export function saveSettings(patch = {}) {
     next.visionOcr = Boolean(patch.visionOcr);
   }
 
-  const file = settingsFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(settingsFile(), next);
   return next;
 }
 

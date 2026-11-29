@@ -9,10 +9,10 @@
    ever reaches the executor.
    ========================================================================== */
 
-import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { nextOccurrence } from './schedule-time.js';
+import { readJsonFile, writeJsonAtomic } from './json-store.js';
 
 const JOBS_FILE = path.join(process.cwd(), 'data', 'jobs.json');
 const MAX_JOBS = 200;
@@ -22,23 +22,16 @@ const DONE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // keep finished jobs two weeks
 const DEFAULT_TICK_MS = 15000;
 
 function load() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(JOBS_FILE, 'utf8'));
-    return {
-      jobs: Array.isArray(parsed.jobs) ? parsed.jobs : [],
-      history: Array.isArray(parsed.history) ? parsed.history : []
-    };
-  } catch {
-    return { jobs: [], history: [] };
-  }
+  const parsed = readJsonFile(JOBS_FILE, {});
+  return {
+    jobs: Array.isArray(parsed?.jobs) ? parsed.jobs : [],
+    history: Array.isArray(parsed?.history) ? parsed.history : []
+  };
 }
 
 function persist(store) {
   try {
-    fs.mkdirSync(path.dirname(JOBS_FILE), { recursive: true });
-    const tmp = `${JOBS_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-    fs.renameSync(tmp, JOBS_FILE);
+    writeJsonAtomic(JOBS_FILE, store);
     return true;
   } catch (e) {
     console.warn('Scheduler persist failed:', e.message);

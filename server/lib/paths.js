@@ -1,5 +1,5 @@
 /* ==========================================================================
-   F.R.I.D.A.Y. // SERVER LIB — SHARED PATH RESOLUTION (verbatim from vite-plugin-os.js)
+   F.R.I.D.A.Y. // SERVER LIB — SHARED PATH RESOLUTION
    ========================================================================== */
 
 import fs from 'fs';

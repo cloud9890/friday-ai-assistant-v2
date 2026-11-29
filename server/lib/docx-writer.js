@@ -1,6 +1,6 @@
 /* ==========================================================================
-   F.R.I.D.A.Y. // SERVER LIB — DOCX WRITER (verbatim from vite-plugin-os.js
-   /api/save-file handler; lazy-imports the 'docx' package exactly as before)
+   F.R.I.D.A.Y. // SERVER LIB — DOCX WRITER
+   Lazy-imports the 'docx' package to export markdown-formatted .docx files.
    ========================================================================== */
 
 import fs from 'fs';
