@@ -133,12 +133,12 @@ test('symlinks pointing outside an allowed root are rejected', () => {
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-outside-'));
   const escapeLink = path.join(desktopDir, 'escape-link');
   try {
-    fs.symlinkSync(outside, escapeLink, 'dir');
+    fs.symlinkSync(outside, escapeLink, process.platform === 'win32' ? 'junction' : 'dir');
     assert.equal(checkWritePath(path.join(escapeLink, 'pwned.txt')).ok, false);
     assert.equal(checkReadPath(path.join(escapeLink, 'secret.txt')).ok, false);
     assert.equal(checkDeletePath(path.join(escapeLink, 'victim.txt')).ok, false);
   } finally {
-    fs.rmSync(escapeLink, { force: true });
+    fs.rmSync(escapeLink, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
   }
 });

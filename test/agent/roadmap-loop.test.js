@@ -8,22 +8,29 @@ import os from 'os';
 import path from 'path';
 import { Readable } from 'stream';
 
-import { runAgentTurn } from '../../server/agent/loop.js';
-import fridayAgentPlugin from '../../vite-plugin-agent.js';
-import {
-  addConfiguredServer, removeConfiguredServer, connectServer, disconnectServer
-} from '../../server/lib/mcp-client.js';
-import { deleteSession } from '../../server/lib/sessions.js';
-import { deleteDirective, listDirectives } from '../../server/lib/directives.js';
-import { deleteRoutine, listRoutines } from '../../server/lib/routines.js';
-import { deleteFact } from '../../server/memory/store.js';
-import { settingsFilePath } from '../../server/lib/settings.js';
-
+const origCwd = process.cwd();
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-agent-routes-'));
+const fakeHome = path.join(tmpDir, 'home');
+const workDir = path.join(tmpDir, 'work');
+fs.mkdirSync(path.join(fakeHome, 'Desktop'), { recursive: true });
+fs.mkdirSync(path.join(fakeHome, 'Documents'), { recursive: true });
+fs.mkdirSync(workDir, { recursive: true });
+process.env.FRIDAY_HOME_DIR = fakeHome;
+process.env.FRIDAY_AUDIT_LOG = path.join(workDir, 'audit.jsonl');
+process.chdir(workDir);
+
+const { runAgentTurn } = await import('../../server/agent/loop.js');
+const { default: fridayAgentPlugin } = await import('../../vite-plugin-agent.js');
+const {
+  addConfiguredServer, removeConfiguredServer, connectServer, disconnectServer
+} = await import('../../server/lib/mcp-client.js');
+const { deleteSession } = await import('../../server/lib/sessions.js');
+const { deleteDirective, listDirectives } = await import('../../server/lib/directives.js');
+const { deleteRoutine, listRoutines } = await import('../../server/lib/routines.js');
+const { deleteFact } = await import('../../server/memory/store.js');
+
 const cleanupMcp = [];
 const cleanupSessions = [];
-let savedSettingsBackup = null;
-try { savedSettingsBackup = fs.readFileSync(settingsFilePath(), 'utf8'); } catch { /* none */ }
 
 after(() => {
   for (const id of cleanupMcp) {
@@ -33,11 +40,10 @@ after(() => {
   for (const d of listDirectives().filter(x => x.text.includes('__route_test__'))) deleteDirective(d.id);
   for (const r of listRoutines().filter(x => x.name.includes('__route_routine__'))) deleteRoutine(r.id);
   deleteFact('__route_mem_key__');
-  try {
-    if (savedSettingsBackup !== null) fs.writeFileSync(settingsFilePath(), savedSettingsBackup, 'utf8');
-    else fs.rmSync(settingsFilePath(), { force: true });
-  } catch { /* ignore */ }
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  delete process.env.FRIDAY_HOME_DIR;
+  delete process.env.FRIDAY_AUDIT_LOG;
+  process.chdir(origCwd);
+  fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 test('runAgentTurn processes text and image attachments with untrusted framing and vision analysis', async () => {

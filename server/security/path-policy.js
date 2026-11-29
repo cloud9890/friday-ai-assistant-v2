@@ -79,11 +79,14 @@ function resolveRealTarget(target) {
   }
 }
 
-function isInsideRoots(resolved, real, roots) {
-  return roots.some((root) => {
+function findAllowedRoot(resolved, real, roots) {
+  for (const root of roots) {
     const realRoot = resolveRealTarget(root);
-    return isInside(resolved, root) && isInside(real, realRoot);
-  });
+    if (isInside(resolved, root) && isInside(real, realRoot)) {
+      return { root, realRoot };
+    }
+  }
+  return null;
 }
 
 /**
@@ -102,12 +105,14 @@ function stripTrailingDotsSpaces(name) {
 }
 
 function hasSensitiveSegment(target) {
-  const segments = normalize(target).split(/[\\/]/).filter(Boolean);
+  const cleanTarget = String(target || '').replace(/[\\/]+$/, '').toLowerCase();
+  if (!cleanTarget) return null;
+  const segments = cleanTarget.split(/[\\/]/).filter(Boolean);
   for (const seg of segments) {
     const cleaned = stripTrailingDotsSpaces(seg);
     if (SENSITIVE_SEGMENTS.includes(seg) || SENSITIVE_SEGMENTS.includes(cleaned)) return seg;
   }
-  const base = path.basename(target).toLowerCase();
+  const base = segments[segments.length - 1] || '';
   const cleanBase = stripTrailingDotsSpaces(base);
   if (
     SENSITIVE_FILES.includes(base) ||
@@ -136,12 +141,18 @@ export function checkWritePath(target) {
   if (!path.isAbsolute(resolved)) return { ok: false, reason: 'path must be absolute' };
 
   const real = resolveRealTarget(resolved);
-  const sensitive = hasSensitiveSegment(resolved) || hasSensitiveSegment(real);
-  if (sensitive) return { ok: false, reason: `protected location: ${sensitive}` };
-
-  if (!isInsideRoots(resolved, real, WRITE_ROOTS)) {
+  const match = findAllowedRoot(resolved, real, WRITE_ROOTS);
+  if (!match) {
+    const sensitive = hasSensitiveSegment(resolved) || hasSensitiveSegment(real);
+    if (sensitive) return { ok: false, reason: `protected location: ${sensitive}` };
     return { ok: false, reason: 'destination is outside the allowed folders (Desktop, Documents)' };
   }
+
+  const relResolved = path.relative(match.root, resolved);
+  const relReal = path.relative(match.realRoot, real);
+  const sensitive = hasSensitiveSegment(relResolved) || hasSensitiveSegment(relReal);
+  if (sensitive) return { ok: false, reason: `protected location: ${sensitive}` };
+
   return { ok: true };
 }
 
@@ -157,12 +168,18 @@ export function checkReadPath(target) {
 
   const resolved = path.resolve(target);
   const real = resolveRealTarget(resolved);
-  const sensitive = hasSensitiveSegment(resolved) || hasSensitiveSegment(real);
-  if (sensitive) return { ok: false, reason: `protected location: ${sensitive}` };
-
-  if (!isInsideRoots(resolved, real, READ_ROOTS)) {
+  const match = findAllowedRoot(resolved, real, READ_ROOTS);
+  if (!match) {
+    const sensitive = hasSensitiveSegment(resolved) || hasSensitiveSegment(real);
+    if (sensitive) return { ok: false, reason: `protected location: ${sensitive}` };
     return { ok: false, reason: 'folder is outside the allowed read roots' };
   }
+
+  const relResolved = path.relative(match.root, resolved);
+  const relReal = path.relative(match.realRoot, real);
+  const sensitive = hasSensitiveSegment(relResolved) || hasSensitiveSegment(relReal);
+  if (sensitive) return { ok: false, reason: `protected location: ${sensitive}` };
+
   return { ok: true };
 }
 
@@ -189,9 +206,18 @@ export function checkIndexPath(target) {
   const read = checkReadPath(target);
   if (!read.ok) return read;
 
-  const segments = normalize(target).split(/[\\/]/).filter(Boolean);
-  for (const seg of segments) {
-    if (INDEX_DENY_SEGMENTS.includes(seg)) return { ok: false, reason: `excluded from indexing: ${seg}` };
+  const resolved = path.resolve(target);
+  const real = resolveRealTarget(resolved);
+  const match = findAllowedRoot(resolved, real, READ_ROOTS);
+  const relPaths = match
+    ? [path.relative(match.root, resolved), path.relative(match.realRoot, real)]
+    : [resolved, real];
+
+  for (const rel of relPaths) {
+    const segments = String(rel || '').replace(/[\\/]+$/, '').toLowerCase().split(/[\\/]/).filter(Boolean);
+    for (const seg of segments) {
+      if (INDEX_DENY_SEGMENTS.includes(seg)) return { ok: false, reason: `excluded from indexing: ${seg}` };
+    }
   }
   return { ok: true };
 }

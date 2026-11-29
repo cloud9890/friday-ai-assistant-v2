@@ -9,42 +9,49 @@ import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
 
-import {
-  createSession, listSessions, getSession, appendToSession, deleteSession, exportSessionMarkdown
-} from '../../server/lib/sessions.js';
-import {
-  listDirectives, addDirective, toggleDirective, completeDirectiveByQuery, deleteDirective, importDirectives
-} from '../../server/lib/directives.js';
-import {
-  listRoutines, saveRoutine, getRoutine, deleteRoutine
-} from '../../server/lib/routines.js';
-import {
-  moveToTrash, listTrash, restoreTrashItem, emptyTrash
-} from '../../server/lib/trash.js';
-import {
-  loadSettings, saveSettings, applySettingsToEnv, settingsFilePath
-} from '../../server/lib/settings.js';
-import { desktopDir } from '../../server/lib/paths.js';
-import { enqueueTask, getTask, cancelTask } from '../../server/lib/task-queue.js';
-import { getHostTelemetry } from '../../server/lib/host-telemetry.js';
-import { normalizeRecurrence, nextOccurrence } from '../../server/lib/schedule-time.js';
-import {
-  scheduleJob, tick, pendingJobs, snoozeJob, listJobHistory, jobsFilePath
-} from '../../server/lib/scheduler.js';
-import { scrubSecrets, auditEvent, readAuditLog } from '../../server/security/audit.js';
-import { extractText } from '../../server/lib/extract.js';
-import { indexFiles, search, clearIndex } from '../../server/lib/vector-store.js';
-import { createLocalEmbedder } from '../../server/lib/embeddings.js';
-import { stripMarkdownForSpeech } from '../../js/markdown.js';
-
+const origCwd = process.cwd();
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-roadmap-'));
+const fakeHome = path.join(tmpDir, 'home');
+const workDir = path.join(tmpDir, 'work');
+fs.mkdirSync(path.join(fakeHome, 'Desktop'), { recursive: true });
+fs.mkdirSync(path.join(fakeHome, 'Documents'), { recursive: true });
+fs.mkdirSync(workDir, { recursive: true });
+process.env.FRIDAY_HOME_DIR = fakeHome;
+process.env.FRIDAY_AUDIT_LOG = path.join(workDir, 'audit.jsonl');
+process.chdir(workDir);
+
+const {
+  createSession, listSessions, getSession, appendToSession, deleteSession, exportSessionMarkdown
+} = await import('../../server/lib/sessions.js');
+const {
+  listDirectives, addDirective, toggleDirective, completeDirectiveByQuery, deleteDirective, importDirectives
+} = await import('../../server/lib/directives.js');
+const {
+  listRoutines, saveRoutine, getRoutine, deleteRoutine
+} = await import('../../server/lib/routines.js');
+const {
+  moveToTrash, listTrash, restoreTrashItem, emptyTrash
+} = await import('../../server/lib/trash.js');
+const {
+  loadSettings, saveSettings, applySettingsToEnv, settingsFilePath
+} = await import('../../server/lib/settings.js');
+const { desktopDir } = await import('../../server/lib/paths.js');
+const { enqueueTask, getTask, cancelTask } = await import('../../server/lib/task-queue.js');
+const { getHostTelemetry } = await import('../../server/lib/host-telemetry.js');
+const { normalizeRecurrence, nextOccurrence } = await import('../../server/lib/schedule-time.js');
+const {
+  scheduleJob, tick, pendingJobs, snoozeJob, listJobHistory, jobsFilePath
+} = await import('../../server/lib/scheduler.js');
+const { scrubSecrets, auditEvent, readAuditLog } = await import('../../server/security/audit.js');
+const { extractText } = await import('../../server/lib/extract.js');
+const { indexFiles, search, clearIndex } = await import('../../server/lib/vector-store.js');
+const { createLocalEmbedder } = await import('../../server/lib/embeddings.js');
+const { stripMarkdownForSpeech } = await import('../../js/markdown.js');
+
 const createdSessions = [];
 const createdDirectives = [];
 const createdRoutines = [];
 const desktopFiles = [];
-fs.mkdirSync(desktopDir, { recursive: true });
-let savedSettingsBackup = null;
-try { savedSettingsBackup = fs.readFileSync(settingsFilePath(), 'utf8'); } catch { /* none */ }
 
 function clearJobs() {
   try { fs.rmSync(jobsFilePath(), { force: true }); } catch { /* ignore */ }
@@ -58,11 +65,10 @@ after(() => {
   emptyTrash();
   clearJobs();
   clearIndex();
-  try {
-    if (savedSettingsBackup !== null) fs.writeFileSync(settingsFilePath(), savedSettingsBackup, 'utf8');
-    else fs.rmSync(settingsFilePath(), { force: true });
-  } catch { /* ignore */ }
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  delete process.env.FRIDAY_HOME_DIR;
+  delete process.env.FRIDAY_AUDIT_LOG;
+  process.chdir(origCwd);
+  fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 /** Builds a minimal valid uncompressed/deflated ZIP buffer for testing .xlsx / .pptx extraction. */
