@@ -1,9 +1,23 @@
 /* Phase 1 (R7/S5): filesystem policy — writes stay in allow-listed roots. */
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { checkWritePath, checkReadPath, checkDeletePath, checkFileName, WRITE_ROOTS, READ_ROOTS } from '../../server/security/path-policy.js';
-import { homeDir, desktopDir, documentsDir } from '../../server/lib/paths.js';
+
+const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-pathpol-'));
+fs.mkdirSync(path.join(fakeHome, 'Desktop'), { recursive: true });
+fs.mkdirSync(path.join(fakeHome, 'Documents'), { recursive: true });
+process.env.FRIDAY_HOME_DIR = fakeHome;
+
+const { checkWritePath, checkReadPath, checkDeletePath, checkFileName, WRITE_ROOTS, READ_ROOTS } =
+  await import('../../server/security/path-policy.js');
+const { homeDir, desktopDir, documentsDir } = await import('../../server/lib/paths.js');
+
+after(() => {
+  delete process.env.FRIDAY_HOME_DIR;
+  fs.rmSync(fakeHome, { recursive: true, force: true });
+});
 
 test('allowed roots are Desktop and Documents for writes, plus home for reads', () => {
   assert.deepEqual(WRITE_ROOTS, [desktopDir, documentsDir]);
@@ -103,4 +117,28 @@ test('credential stores inside an allowed root are denied (H6)', () => {
   // ...while ordinary files next to them are unaffected.
   assert.equal(checkReadPath(path.join(desktopDir, 'notes.md')).ok, true);
   assert.equal(checkReadPath(path.join(desktopDir, 'project', 'config.json')).ok, true);
+});
+
+test('all .env variants, trailing-dot tricks, and Windows reserved device names are denied', () => {
+  for (const name of ['.env.development', '.env.development.local', '.env.staging', '.env.test', 'prod.env', '.env.']) {
+    assert.equal(checkReadPath(path.join(desktopDir, name)).ok, false, `${name} must be denied`);
+    assert.equal(checkWritePath(path.join(desktopDir, name)).ok, false, `${name} write must be denied`);
+  }
+  for (const reserved of ['CON', 'NUL', 'AUX.txt', 'PRN.md', 'COM1', 'LPT9.log', 'notes.txt.', 'notes.txt ']) {
+    assert.equal(checkFileName(reserved).ok, false, `${reserved} must be rejected`);
+  }
+});
+
+test('symlinks pointing outside an allowed root are rejected', () => {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-outside-'));
+  const escapeLink = path.join(desktopDir, 'escape-link');
+  try {
+    fs.symlinkSync(outside, escapeLink, 'dir');
+    assert.equal(checkWritePath(path.join(escapeLink, 'pwned.txt')).ok, false);
+    assert.equal(checkReadPath(path.join(escapeLink, 'secret.txt')).ok, false);
+    assert.equal(checkDeletePath(path.join(escapeLink, 'victim.txt')).ok, false);
+  } finally {
+    fs.rmSync(escapeLink, { force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
 });

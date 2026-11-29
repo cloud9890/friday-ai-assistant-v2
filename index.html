@@ -32,7 +32,11 @@
             <text x="30" y="17" font-family="'Orbitron', sans-serif" font-weight="900" font-size="14" fill="#ffffff" letter-spacing="2">STARK</text>
           </svg>
         </span>
-        <span class="sub-brand">INDUSTRIES // OS v4.82</span>
+        <span class="sub-brand">INDUSTRIES // OS v5.0</span>
+      </div>
+      <div class="hud-badge status-online" id="statusBadge">
+        <span class="status-dot"></span>
+        <span id="statusText">INITIALIZING</span>
       </div>
     </div>
 
@@ -52,14 +56,7 @@
       </div>
 
       <div class="header-controls">
-        <button id="btnToggleSound" class="icon-btn active" title="Toggle Sound FX">
-          <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="2">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-          </svg>
-        </button>
-
-        <button id="btnToggleVoice" class="icon-btn active" title="Toggle Voice Output">
+        <button id="btnToggleMic" class="icon-btn active" title="Mute / Unmute Wake-Word Microphone">
           <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="2">
             <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
             <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
@@ -68,11 +65,37 @@
           </svg>
         </button>
 
-        <button id="btnToggleScreen" class="icon-btn" title="Share screen with F.R.I.D.A.Y. (lets her see and analyse your display)">
+        <button id="btnPtt" class="icon-btn ptt-btn" title="Hold to Push-to-Talk (or hold Ctrl+Space)">
+          <span class="ptt-label">PTT</span>
+        </button>
+
+        <button id="btnToggleSound" class="icon-btn active" title="Toggle Sound FX">
+          <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+        </button>
+
+        <button id="btnToggleVoice" class="icon-btn active" title="Toggle Voice Output (TTS)">
+          <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="2">
+            <path d="M3 10v4h4l5 5V5L7 10H3z"></path>
+            <path d="M16 8.5a5 5 0 0 1 0 7"></path>
+            <path d="M19.5 5.5a9.5 9.5 0 0 1 0 13"></path>
+          </svg>
+        </button>
+
+        <button id="btnToggleScreen" class="icon-btn" title="Share screen with F.R.I.D.A.Y.">
           <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="2">
             <rect x="2" y="3" width="20" height="14" rx="2"></rect>
             <line x1="8" y1="21" x2="16" y2="21"></line>
             <line x1="12" y1="17" x2="12" y2="21"></line>
+          </svg>
+        </button>
+
+        <button id="btnOpenSettings" class="icon-btn" title="Control Center: Settings, MCP Servers &amp; Soft-Trash">
+          <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="2">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
         </button>
       </div>
@@ -82,18 +105,36 @@
   <!-- Main HUD Layout Grid -->
   <main class="hud-main-grid">
 
-    <!-- LEFT PANEL: System Power & Environment -->
+    <!-- LEFT PANEL: Host Telemetry, Environment & Security Audit Log -->
     <aside class="hud-panel left-panel">
 
-      <!-- System Power & Compute (real browser/device signals) -->
+      <!-- Host Telemetry & Power (live server OS + browser power signals) -->
       <section class="stark-card suit-card">
         <div class="card-header">
           <span class="card-icon"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
-          <h2>SYSTEM POWER &amp; COMPUTE</h2>
-          <span class="card-tag">REAL-TIME</span>
+          <h2>HOST TELEMETRY &amp; POWER</h2>
+          <span class="card-tag" id="hostPlatformTag">LIVE</span>
         </div>
         <div class="card-body">
           <div class="suit-stat-readout">
+            <div class="stat-row">
+              <span class="stat-name">HOST CPU</span>
+              <span class="stat-value cyan" id="hostCpuVal">—</span>
+            </div>
+            <div class="meter-bar"><div class="meter-fill cyan" id="hostCpuBar" style="width: 0%;"></div></div>
+
+            <div class="stat-row">
+              <span class="stat-name">HOST RAM</span>
+              <span class="stat-value blue" id="hostRamVal">—</span>
+            </div>
+            <div class="meter-bar"><div class="meter-fill blue" id="hostRamBar" style="width: 0%;"></div></div>
+
+            <div class="stat-row">
+              <span class="stat-name">DISK USAGE</span>
+              <span class="stat-value gold" id="hostDiskVal">—</span>
+            </div>
+            <div class="meter-bar"><div class="meter-fill gold" id="hostDiskBar" style="width: 0%;"></div></div>
+
             <div class="stat-row">
               <span class="stat-name">BATTERY LEVEL</span>
               <span class="stat-value cyan" id="batteryVal">N/A</span>
@@ -101,23 +142,19 @@
             <div class="meter-bar"><div class="meter-fill cyan" id="batteryBar" style="width: 0%;"></div></div>
 
             <div class="stat-row">
-              <span class="stat-name">POWER STATE</span>
+              <span class="stat-name">POWER / UPTIME</span>
               <span class="stat-value gold" id="chargeStateVal">UNKNOWN</span>
             </div>
 
-            <div class="stat-row">
-              <span class="stat-name">DEVICE MEMORY</span>
-              <span class="stat-value blue" id="deviceMemVal">N/A</span>
-            </div>
-
-            <div class="stat-row">
-              <span class="stat-name">LOGICAL CORES</span>
-              <span class="stat-value cyan" id="coresVal">N/A</span>
+            <div class="stat-row" style="display:none;">
+              <span id="deviceMemVal">N/A</span>
+              <span id="coresVal">N/A</span>
             </div>
           </div>
         </div>
       </section>
-<!-- Network & Environment -->
+
+      <!-- Network & Environment -->
       <section class="stark-card scanner-card">
         <div class="card-header">
           <span class="card-icon"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
@@ -146,12 +183,16 @@
         </div>
       </section>
 
-      <!-- Activity log: what F.R.I.D.A.Y. actually did, newest first -->
+      <!-- Persisted Security Audit & Activity Log -->
       <section class="stark-card activity-card">
         <div class="card-header">
           <span class="card-icon"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
-          <h2>ACTIVITY LOG</h2>
-          <span class="card-tag">AUDIT</span>
+          <h2>AUDIT &amp; ACTIVITY</h2>
+          <div class="mini-filter-bar" id="auditFilterBar">
+            <button class="mini-pill active" data-audit-filter="">ALL</button>
+            <button class="mini-pill" data-audit-filter="allow">ALLOW</button>
+            <button class="mini-pill" data-audit-filter="deny">DENY</button>
+          </div>
         </div>
         <div class="card-body">
           <ul class="activity-list" id="activityList"></ul>
@@ -178,14 +219,19 @@
 
       <div class="voice-status-banner" id="voiceBanner">
         <div class="voice-indicator-pulsar" id="voicePulsar"></div>
-        <span id="voiceBannerText">Wake word active — say 'Friday' followed by your command, Boss.</span>
+        <span id="voiceBannerText">Wake word active — say 'Friday' or hold Ctrl+Space to talk, Boss.</span>
       </div>
 
-      <div class="stark-card terminal-card">
-        <div class="card-header">
+      <div class="stark-card terminal-card" id="terminalCard">
+        <div class="card-header terminal-header-bar">
           <span class="card-icon"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
           <h2>COMMUNICATION STREAM</h2>
-          <span class="card-tag secure"><svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>ENCRYPTED</span>
+          <div class="session-toolbar">
+            <select id="sessionSelect" class="session-select" title="Switch conversation session"></select>
+            <button id="btnNewSession" class="mini-hud-btn" title="New session">+ NEW</button>
+            <button id="btnExportSession" class="mini-hud-btn" title="Export session as Markdown">EXPORT</button>
+            <button id="btnDeleteSession" class="mini-hud-btn danger" title="Delete session">&times;</button>
+          </div>
         </div>
 
         <div class="card-body terminal-body" id="chatStream"></div>
@@ -199,9 +245,22 @@
           <span class="spectrum-cap right"></span>
         </div>
 
+        <!-- Pasted / dropped attachments preview strip -->
+        <div class="attachment-strip" id="attachmentStrip" hidden></div>
+
         <div class="command-dock">
+          <button id="btnAttachFile" class="attach-btn" title="Attach image, code, or text file (or paste/drop anywhere in chat)">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2">
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+            </svg>
+          </button>
+          <input type="file" id="fileAttachInput" multiple accept="image/*,.txt,.md,.json,.js,.ts,.py,.html,.css,.csv,.log,.yml,.yaml" hidden/>
           <span class="dock-prompt">&gt;</span>
-          <input type="text" id="cmdInput" class="cmd-input" placeholder="Say 'Friday...' or type a command for F.R.I.D.A.Y." autocomplete="off"/>
+          <input type="text" id="cmdInput" class="cmd-input" placeholder="Say 'Friday...', hold Ctrl+Space, paste an image, or type a command..." autocomplete="off"/>
+
+          <button id="btnStopTask" class="stop-btn" title="Stop current task and speech (Esc)" hidden>
+            <span>STOP</span>
+          </button>
 
           <button id="btnSend" class="send-btn">
             <span>EXECUTE</span>
@@ -212,15 +271,16 @@
         </div>
 
         <div class="quick-commands">
+          <button class="quick-chip" data-cmd="Friday, give me my daily briefing">Daily Briefing</button>
           <button class="quick-chip" data-cmd="Friday, run a full system diagnostic">Run Diagnostic</button>
-          <button class="quick-chip" data-cmd="Friday, what is my battery level?">Battery</button>
           <button class="quick-chip" data-cmd="Friday, summarise the current system status">System Status</button>
+          <button class="quick-chip" data-cmd="Friday, what is on my schedule?">Schedule</button>
           <button class="quick-chip" data-cmd="Friday, what can you do?">Capabilities</button>
-          <button class="quick-chip" data-cmd="Friday, what is the current time?">Time</button>
         </div>
       </div>
     </section>
-<!-- RIGHT PANEL: Systems Diagnostics & Directives -->
+
+    <!-- RIGHT PANEL: Systems Diagnostics, Directives, Routines, Memory, Knowledge & Schedule -->
     <aside class="hud-panel right-panel">
 
       <section class="stark-card diag-card">
@@ -275,20 +335,25 @@
       <section class="stark-card protocols-card">
         <div class="card-header">
           <span class="card-icon"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3z"/></svg></span>
-          <h2>SYSTEM CHECKS</h2>
-          <span class="card-tag">ON DEMAND</span>
+          <h2>PROTOCOLS &amp; ROUTINES</h2>
+          <button class="mini-hud-btn" id="btnAddRoutine" title="Save a new multi-step routine">+ ROUTINE</button>
         </div>
         <div class="card-body">
           <div class="protocol-grid">
-            <button class="protocol-btn" id="btnRunDiagnostics" style="grid-column: 1 / -1;">
+            <button class="protocol-btn" id="btnDailyBriefing">
+              <span class="p-code">BRIEF</span>
+              <span class="p-name">DAILY BRIEFING</span>
+            </button>
+            <button class="protocol-btn" id="btnRunDiagnostics">
               <span class="p-code">SCAN</span>
-              <span class="p-name">RUN FULL DIAGNOSTIC</span>
+              <span class="p-name">DIAGNOSTIC</span>
             </button>
           </div>
+          <ul class="routine-list" id="routineList"></ul>
         </div>
       </section>
 
-      <!-- Memory core: F.R.I.D.A.Y.'s long-term memory, live -->
+      <!-- Memory core: inline add, edit & delete -->
       <section class="stark-card memory-card">
         <div class="card-header">
           <span class="card-icon"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.4-1.2 4.2-3 5.5V17a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-2.5c-1.8-1.3-3-3.1-3-5.5a7 7 0 0 1 7-7z"/><line x1="9" y1="21" x2="15" y2="21"/></svg></span>
@@ -296,13 +361,18 @@
           <span class="card-tag" id="memoryCount">0 FACTS</span>
         </div>
         <div class="card-body">
+          <div class="inline-add-row">
+            <input type="text" id="memoryKeyInput" class="hud-mini-input" placeholder="Key"/>
+            <input type="text" id="memoryValInput" class="hud-mini-input" placeholder="Value"/>
+            <button id="btnAddMemory" class="mini-hud-btn">+</button>
+          </div>
           <ul class="memory-list" id="memoryList">
             <li class="memory-item empty">No memories stored yet — tell me to remember something, Boss.</li>
           </ul>
         </div>
       </section>
 
-      <!-- Knowledge base: the user's own indexed documents, live -->
+      <!-- Knowledge base: custom folder, background progress, watch & remove -->
       <section class="stark-card knowledge-card">
         <div class="card-header">
           <span class="card-icon"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V5a2 2 0 0 1 2-2h11a1 1 0 0 1 1 1v15"/><path d="M6 17h12a1 1 0 0 1 1 1v1H7a1 1 0 0 1-1-1z"/><line x1="8" y1="7" x2="14" y2="7"/><line x1="8" y1="10" x2="12" y2="10"/></svg></span>
@@ -310,22 +380,37 @@
           <span class="card-tag" id="knowledgeCount">0 SOURCES</span>
         </div>
         <div class="card-body">
+          <div class="inline-add-row">
+            <input type="text" id="knowledgePathInput" class="hud-mini-input" value="documents" placeholder="documents / desktop / path"/>
+            <button class="mini-hud-btn" id="btnIndexKnowledge" title="Index folder in background">INDEX</button>
+            <button class="mini-hud-btn" id="btnWatchKnowledge" title="Auto-watch folder for live changes">WATCH</button>
+          </div>
+          <label class="hud-check-row">
+            <input type="checkbox" id="chkVisionOcr"/>
+            <span>Vision OCR for images (opt-in)</span>
+          </label>
+          <div class="job-progress-wrap" id="knowledgeJobBar" hidden>
+            <div class="job-progress-head">
+              <span id="knowledgeJobLabel">Indexing…</span>
+              <button class="mini-hud-btn danger" id="btnCancelKnowledgeJob">CANCEL</button>
+            </div>
+            <div class="meter-bar"><div class="meter-fill cyan" id="knowledgeJobFill" style="width: 0%;"></div></div>
+          </div>
           <ul class="knowledge-list" id="knowledgeList">
-            <li class="kn-item empty">No documents indexed — ask me to index a folder, Boss.</li>
+            <li class="kn-item empty">No documents indexed — pick a folder and click INDEX, Boss.</li>
           </ul>
-          <button class="protocol-btn" id="btnIndexKnowledge" style="margin-top: 0.5rem;">
-            <span class="p-code">INDEX</span>
-            <span class="p-name">RE-INDEX DOCUMENTS</span>
-          </button>
         </div>
       </section>
 
-      <!-- Tasks: F.R.I.D.A.Y.'s pending reminders, live -->
+      <!-- Schedule: pending tasks + snooze/cancel + run history -->
       <section class="stark-card tasks-card">
         <div class="card-header">
           <span class="card-icon"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 15"/><line x1="9" y1="2" x2="15" y2="2"/></svg></span>
           <h2>SCHEDULE</h2>
-          <span class="card-tag" id="taskCount">0 PENDING</span>
+          <div class="mini-filter-bar" id="scheduleTabBar">
+            <button class="mini-pill active" data-sched-tab="pending" id="taskCount">0 PENDING</button>
+            <button class="mini-pill" data-sched-tab="history">HISTORY</button>
+          </div>
         </div>
         <div class="card-body">
           <ul class="tasks-list" id="taskList">
@@ -347,7 +432,7 @@
     <div class="footer-item" id="footerStatus">STATUS: —</div>
   </footer>
 
-  <!-- Proactive toasts: reminders + notifications land here, spoken aloud -->
+  <!-- Proactive toasts -->
   <div class="notify-toasts" id="notifyToasts" aria-live="polite"></div>
 
   <!-- Diagnostic / Check Overlay -->
@@ -378,8 +463,109 @@
     </div>
   </div>
 
+  <!-- Control Center Drawer: Settings, MCP Servers & Soft-Trash -->
+  <div class="protocol-overlay settings-overlay" id="settingsOverlay">
+    <div class="protocol-content settings-modal">
+      <span class="report-corner tl"></span>
+      <span class="report-corner tr"></span>
+      <span class="report-corner bl"></span>
+      <span class="report-corner br"></span>
+
+      <header class="settings-header">
+        <div>
+          <span class="protocol-kicker">CONTROL CENTER</span>
+          <h2>SYSTEM CONFIGURATION</h2>
+        </div>
+        <div class="settings-tabs" id="settingsTabs">
+          <button class="settings-tab active" data-tab="settings">SETTINGS</button>
+          <button class="settings-tab" data-tab="mcp">MCP SERVERS</button>
+          <button class="settings-tab" data-tab="trash">SOFT-TRASH</button>
+        </div>
+        <button class="mini-hud-btn danger" id="btnCloseSettings">&times;</button>
+      </header>
+
+      <div class="protocol-rule"></div>
+
+      <!-- Tab 1: Runtime Settings -->
+      <div class="settings-pane active" id="paneSettings">
+        <div class="settings-form-grid">
+          <label class="settings-field">
+            <span>PRIMARY PROVIDER</span>
+            <select id="setProvider">
+              <option value="openrouter">OpenRouter (Cloud first)</option>
+              <option value="groq">Groq (Cloud first)</option>
+              <option value="ollama">Ollama (Local first)</option>
+            </select>
+          </label>
+          <label class="settings-field">
+            <span>OPENROUTER MODEL</span>
+            <input type="text" id="setOpenRouterModel" placeholder="nvidia/nemotron-3-super-120b-a12b:free"/>
+          </label>
+          <label class="settings-field">
+            <span>GROQ MODEL</span>
+            <input type="text" id="setGroqModel" placeholder="llama-3.3-70b-versatile"/>
+          </label>
+          <label class="settings-field">
+            <span>OLLAMA BASE URL</span>
+            <input type="text" id="setOllamaUrl" placeholder="http://127.0.0.1:11434"/>
+          </label>
+          <label class="settings-field">
+            <span>OLLAMA MODEL</span>
+            <input type="text" id="setOllamaModel" placeholder="llama3.2"/>
+          </label>
+          <label class="settings-field">
+            <span>ELEVENLABS VOICE ID</span>
+            <input type="text" id="setVoiceId" placeholder="EXAVITQu4vr4xnSDxMaL"/>
+          </label>
+        </div>
+        <p class="settings-note">API keys stay in <code>.env</code> on disk and are never stored in browser settings. Changes apply immediately on save.</p>
+        <div class="settings-actions">
+          <span id="settingsSaveMsg" class="settings-save-msg"></span>
+          <button class="send-btn" id="btnSaveSettings">SAVE SETTINGS</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: MCP Servers -->
+      <div class="settings-pane" id="paneMcp">
+        <ul class="settings-list" id="mcpServerList"></ul>
+        <div class="mcp-add-form">
+          <h3>ADD STDIO MCP SERVER</h3>
+          <div class="settings-form-grid">
+            <label class="settings-field">
+              <span>SERVER ID / NAME</span>
+              <input type="text" id="mcpName" placeholder="e.g. filesystem"/>
+            </label>
+            <label class="settings-field">
+              <span>COMMAND (NO SHELLS)</span>
+              <input type="text" id="mcpCommand" placeholder="e.g. npx or node"/>
+            </label>
+            <label class="settings-field" style="grid-column: 1 / -1;">
+              <span>ARGS (SPACE-SEPARATED)</span>
+              <input type="text" id="mcpArgs" placeholder="e.g. -y @modelcontextprotocol/server-everything"/>
+            </label>
+          </div>
+          <label class="hud-check-row">
+            <input type="checkbox" id="mcpReadOnly"/>
+            <span>Mark server read-only (skips per-call approval; leave unchecked to require approval for every tool call)</span>
+          </label>
+          <div class="settings-actions">
+            <span id="mcpMsg" class="settings-save-msg"></span>
+            <button class="send-btn" id="btnAddMcpServer">ADD &amp; CONNECT</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Soft-Trash -->
+      <div class="settings-pane" id="paneTrash">
+        <div class="trash-toolbar">
+          <span class="settings-note">Files deleted via F.R.I.D.A.Y. land here first and can be restored to their original location.</span>
+          <button class="mini-hud-btn danger" id="btnEmptyTrash">EMPTY TRASH</button>
+        </div>
+        <ul class="settings-list" id="trashList"></ul>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="app.js"></script>
-</body>
-</html>
 </body>
 </html>

@@ -12,8 +12,21 @@ export const ALLOWED_APPS = new Set(Object.keys(APP_EXECUTABLES));
 
 /** Executables that hand the model a shell and are therefore never auto-approved. */
 export const SENSITIVE_EXECUTABLES = new Set([
-  'cmd.exe', 'powershell.exe', 'pwsh.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe'
+  'cmd.exe', 'powershell.exe', 'pwsh.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe',
+  'wt.exe', 'windowsterminal.exe', 'conhost.exe', 'openconsole.exe', 'wsl.exe', 'bash.exe'
 ]);
+
+/** Patterns matching shortcut or Start Menu names that launch shells/terminals. */
+const SENSITIVE_APP_LABEL = /\b(powershell|pwsh|command\s*prompt|cmd|windows\s*terminal|terminal|git\s*bash|bash|wsl|wscript|cscript|mshta|regedit|runas)\b/i;
+
+export function isSensitiveTarget(name, target = '') {
+  const t = String(target || '').toLowerCase();
+  const base = t.split(/[\\/]/).pop() || t;
+  const bare = base.replace(/\.(lnk|exe|bat|cmd|com)$/i, '');
+  if (SENSITIVE_EXECUTABLES.has(base) || SENSITIVE_PROCESS_NAMES.has(bare)) return true;
+  if (SENSITIVE_APP_LABEL.test(String(name || '')) || SENSITIVE_APP_LABEL.test(bare)) return true;
+  return false;
+}
 
 /**
  * Resolves a model-supplied application name to a concrete, trusted target.
@@ -44,15 +57,19 @@ export function resolveApp(appName) {
     return { ok: true, target: exe, sensitive: SENSITIVE_EXECUTABLES.has(exe.toLowerCase()) };
   }
 
+  if (SENSITIVE_EXECUTABLES.has(clean) || SENSITIVE_PROCESS_NAMES.has(clean.replace(/\.exe$/i, ''))) {
+    return { ok: true, target: clean, sensitive: true };
+  }
+
   const shortcut = findAppShortcut(clean);
   if (shortcut) {
-    return { ok: true, target: shortcut, sensitive: false, source: 'shortcut' };
+    return { ok: true, target: shortcut, sensitive: isSensitiveTarget(clean, shortcut), source: 'shortcut' };
   }
 
   // Store/installed apps resolved from the Start Menu cache (name -> shell: target).
   const startApp = findStartApp(clean);
   if (startApp) {
-    return { ok: true, target: startApp, sensitive: false, source: 'start-apps' };
+    return { ok: true, target: startApp, sensitive: isSensitiveTarget(clean, startApp), source: 'start-apps' };
   }
 
   return {
@@ -68,7 +85,8 @@ export function resolveApp(appName) {
  * desktop agent's window targeting.
  */
 export const SENSITIVE_PROCESS_NAMES = new Set([
-  'cmd', 'powershell', 'pwsh', 'wscript', 'cscript', 'mshta'
+  'cmd', 'powershell', 'pwsh', 'wscript', 'cscript', 'mshta',
+  'windowsterminal', 'wt', 'conhost', 'openconsole', 'wsl', 'bash'
 ]);
 
 /**
@@ -90,7 +108,8 @@ export function validateProcessTarget(appName) {
   if (/["'`;|&$(){}<>]/.test(clean)) return { ok: false, reason: 'appName contains invalid characters' };
   if (clean.includes('..') || clean.includes('\0')) return { ok: false, reason: 'invalid appName' };
   if (clean.length > 64) return { ok: false, reason: 'appName is too long' };
-  if (SENSITIVE_PROCESS_NAMES.has(clean)) {
+  const bare = clean.replace(/\.exe$/i, '');
+  if (SENSITIVE_PROCESS_NAMES.has(bare) || isSensitiveTarget(clean, clean)) {
     return { ok: false, reason: `automating a ${clean} window is not allowed` };
   }
   return { ok: true };

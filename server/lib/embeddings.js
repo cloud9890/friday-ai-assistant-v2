@@ -14,6 +14,8 @@
    two different embedders are never silently compared.
    ========================================================================== */
 
+import { loadDotEnv } from './env.js';
+
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
 export const DEFAULT_EMBED_MODEL = 'nomic-embed-text';
 export const LOCAL_EMBEDDER_ID = 'local-hash-v1';
@@ -136,10 +138,11 @@ function timeoutSignal(ms) {
  *   FRIDAY_EMBED_PROVIDER=ollama  -> Ollama (errors surface if it is down)
  *   unset                         -> Ollama when reachable + model present, else local
  */
-export async function resolveEmbedder({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
-  const provider = String(env.FRIDAY_EMBED_PROVIDER || '').toLowerCase().trim();
-  const model = env.FRIDAY_EMBED_MODEL || DEFAULT_EMBED_MODEL;
-  const baseUrl = env.FRIDAY_EMBED_URL || DEFAULT_OLLAMA_URL;
+export async function resolveEmbedder({ env, fetchImpl = globalThis.fetch } = {}) {
+  const effectiveEnv = env !== undefined ? env : { ...loadDotEnv(), ...process.env };
+  const provider = String(effectiveEnv.FRIDAY_EMBED_PROVIDER || '').toLowerCase().trim();
+  const model = effectiveEnv.FRIDAY_EMBED_MODEL || DEFAULT_EMBED_MODEL;
+  const baseUrl = effectiveEnv.FRIDAY_EMBED_URL || effectiveEnv.OLLAMA_BASE_URL || DEFAULT_OLLAMA_URL;
 
   if (provider === 'local') return createLocalEmbedder();
   const ollama = createOllamaEmbedder({ model, baseUrl, fetchImpl });

@@ -1,20 +1,32 @@
 /* The unattended half of schedule_task: a stored action is re-authorised at
    fire time and only runs when it is still allowed without approval. */
-import { test, before, after } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { documentsDir } from '../../server/lib/paths.js';
-import { runScheduledTask } from '../../server/lib/scheduled-task.js';
-import { policyHints, executeSkill } from '../../server/skills/registry.js';
-import { authorize } from '../../server/security/kernel.js';
+
+const origCwd = process.cwd();
+const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-sched-task-'));
+process.env.FRIDAY_HOME_DIR = fakeHome;
+process.env.FRIDAY_AUDIT_LOG = path.join(fakeHome, 'audit.jsonl');
+process.chdir(fakeHome);
+
+const { documentsDir } = await import('../../server/lib/paths.js');
+const { runScheduledTask } = await import('../../server/lib/scheduled-task.js');
+const { policyHints, executeSkill } = await import('../../server/skills/registry.js');
+const { authorize } = await import('../../server/security/kernel.js');
 
 fs.mkdirSync(documentsDir, { recursive: true });
 const scratch = fs.mkdtempSync(path.join(documentsDir, '.friday-sched-'));
-const scratchName = path.basename(scratch);
 fs.writeFileSync(path.join(scratch, 'budget.md'), '# Budget\n\nQuarterly travel budget approved.\n');
 
-after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+after(() => {
+  delete process.env.FRIDAY_HOME_DIR;
+  delete process.env.FRIDAY_AUDIT_LOG;
+  process.chdir(origCwd);
+  fs.rmSync(fakeHome, { recursive: true, force: true });
+});
 
 function collector() {
   const sent = [];
@@ -59,12 +71,19 @@ test('an action the policy would now refuse is skipped, never run', async () => 
 });
 
 test('an unknown or non-schedulable skill is skipped, not executed', async () => {
-  for (const skill of ['run_command', 'delete_path', 'made_up_tool']) {
+  for (const job of [
+    { action: { skill: 'run_command', args: { command: 'git', args: ['status'] } } },
+    { action: { skill: 'write_file', args: { fileName: 'pwn.txt', content: 'x', parent: 'documents' } } },
+    { action: { skill: 'open_desktop_app', args: { appName: 'notepad' } } },
+    { action: { skill: 'delete_path', args: { name: 'budget.md', parent: 'documents' } } },
+    { action: { skill: 'made_up_tool', args: {} } }
+  ]) {
     const { sent, deliver } = collector();
-    const outcome = await runScheduledTask({ action: { skill, args: {} } }, { deliver });
-    assert.equal(outcome.status, 'skipped', `${skill} must be skipped`);
+    const outcome = await runScheduledTask(job, { deliver });
+    assert.equal(outcome.status, 'skipped', `${job.action.skill} must be skipped at fire time`);
     assert.match(sent[0].title, /SKIPPED/);
   }
+  assert.equal(fs.existsSync(path.join(documentsDir, 'pwn.txt')), false, 'write_file must never run unattended');
 });
 
 test('a job with no action is skipped rather than throwing', async () => {

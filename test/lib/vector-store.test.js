@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createLocalEmbedder } from '../../server/lib/embeddings.js';
 
+const origCwd = process.cwd();
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-index-'));
 process.chdir(scratch);
 
@@ -47,7 +48,7 @@ beforeEach(() => {
 });
 
 after(() => {
-  process.chdir(os.tmpdir());
+  process.chdir(origCwd);
   fs.rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -190,4 +191,24 @@ test('a bad embedder payload is rejected before anything is written', async () =
     /ragged/
   );
   assert.equal(fs.existsSync(indexDir()) && fs.existsSync(manifestPath()), false);
+});
+
+test('incremental indexFiles preserves newly indexed entries when a later file has unchanged content hash and updates stats().lastIndexed', async () => {
+  const fileA = writeFile('a-inc.md', 'alpha original');
+  const fileB = writeFile('b-inc.md', 'beta original');
+  await indexFiles({ files: [fileA, fileB], embedder, readText });
+
+  assert.ok(stats().lastIndexed, 'lastIndexed must be populated');
+
+  const editedA = writeFile('a-inc.md', 'alpha updated content');
+  const touchedB = { ...fileB, mtimeMs: fileB.mtimeMs + 5000 };
+  const result = await indexFiles({ files: [editedA, touchedB], embedder, readText });
+
+  assert.deepEqual(result.indexed, [editedA.path]);
+  assert.equal(result.unchanged, 1);
+
+  const manifest = loadManifest();
+  assert.equal(Math.round(manifest.sources[editedA.path].mtimeMs), Math.round(editedA.mtimeMs), 'editedA update must survive touchedB stat refresh');
+  assert.equal(Math.round(manifest.sources[touchedB.path].mtimeMs), Math.round(touchedB.mtimeMs), 'touchedB mtime must be refreshed');
+  assert.ok(stats().lastIndexed, 'lastIndexed remains populated after incremental update');
 });

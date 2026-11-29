@@ -162,12 +162,20 @@ function snapshotScript(cfg) {
   const indexedEl = new Map();         // id -> element
   const processed = new Set();         // element -> registered (closest() dedup)
 
-  // Continue numbering beyond anything stamped earlier on this page, so a
-  // re-read can never hand out a duplicate ID.
+  // Continue numbering beyond anything stamped earlier on this page or its
+  // same-origin iframes, so a re-read can never hand out a duplicate ID.
   let idCounter = 1;
-  for (const stamped of Array.from(document.querySelectorAll('[data-agent-id]'))) {
-    const m = /^el-(\d+)$/.exec(stamped.getAttribute('data-agent-id') || '');
-    if (m) idCounter = Math.max(idCounter, Number(m[1]) + 1);
+  const scanStamped = (root) => {
+    for (const stamped of Array.from(root.querySelectorAll('[data-agent-id]'))) {
+      const m = /^el-(\d+)$/.exec(stamped.getAttribute('data-agent-id') || '');
+      if (m) idCounter = Math.max(idCounter, Number(m[1]) + 1);
+    }
+  };
+  scanStamped(document);
+  for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+    try {
+      if (frame.contentDocument) scanStamped(frame.contentDocument);
+    } catch { /* cross-origin */ }
   }
 
   const registerEl = (el) => {

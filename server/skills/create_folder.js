@@ -24,7 +24,8 @@ export default {
 
   policyHints(args) {
     const dir = resolveParent(args.parent);
-    return dir ? { __targetPath: path.join(dir, String(args.name || '')) } : {};
+    if (!dir) return { __policyError: 'parent must be "desktop" or "documents"' };
+    return { __fileName: args.name, __targetPath: path.join(dir, String(args.name || '')) };
   },
 
   describe(args) {
@@ -32,6 +33,7 @@ export default {
   },
 
   execute(args, ctx, hints) {
+    if (!hints.__targetPath) return 'Error: folder path was not certified.';
     fs.mkdirSync(hints.__targetPath, { recursive: true });
     return `Created folder ${hints.__targetPath}.`;
   }

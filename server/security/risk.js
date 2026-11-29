@@ -67,5 +67,8 @@ export const PERMISSION = {
   NOTIFY: 'notify',
   MODEL_INVOKE: 'model:invoke',
   SCRIPT_EXECUTE: 'script:execute',
-  EXEC_COMMAND: 'exec:command'
+  EXEC_COMMAND: 'exec:command',
+  CLIPBOARD_READ: 'clipboard:read',
+  CLIPBOARD_WRITE: 'clipboard:write',
+  MCP_CALL: 'mcp:call'
 };

@@ -7,6 +7,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 
 const MEMORY_FILE = path.join(process.cwd(), 'data', 'memory.json');
 const MAX_FACTS = 200;
@@ -34,7 +35,7 @@ function load() {
 function persist() {
   try {
     fs.mkdirSync(path.dirname(MEMORY_FILE), { recursive: true });
-    const tmp = MEMORY_FILE + '.tmp';
+    const tmp = `${MEMORY_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(cache, null, 2), 'utf8');
     fs.renameSync(tmp, MEMORY_FILE);
   } catch (e) {

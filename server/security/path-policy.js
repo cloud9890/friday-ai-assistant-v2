@@ -5,6 +5,7 @@
    Policy is source-of-truth agnostic: it decides, the caller obeys.
    ========================================================================== */
 
+import fs from 'fs';
 import path from 'path';
 import { homeDir, desktopDir, documentsDir } from '../lib/paths.js';
 
@@ -19,7 +20,7 @@ export const WRITE_ROOTS = [desktopDir, documentsDir];
  * breadth. Every credential store that can be reached from home is denied by
  * name/segment/extension, and a colon (ADS) can no longer smuggle a protected
  * file past the basename check (M4). Revisit if a future phase narrows the
- * read surface on purpose (see HANDOFF §4 H6).
+ * read surface on purpose (see SECURITY.md).
  */
 export const READ_ROOTS = [desktopDir, documentsDir, homeDir];
 
@@ -33,7 +34,8 @@ const SENSITIVE_SEGMENTS = [
 
 // Exact file names (lowercased) that hold credentials or history.
 const SENSITIVE_FILES = [
-  '.env', '.env.local', '.env.production', 'cookies.sqlite', 'login data',
+  '.env', '.env.local', '.env.production', '.env.development', '.env.staging', '.env.test',
+  'cookies.sqlite', 'login data',
   '.netrc', '_netrc', '.git-credentials', '.gitconfig', '.npmrc', '.pypirc',
   '.wgetrc', '.curlrc', '.my.cnf', '.pgpass', '.htpasswd', '.terraformrc',
   'terraform.tfstate', 'unattend.xml', 'consolehost_history.txt',
@@ -43,6 +45,9 @@ const SENSITIVE_FILES = [
 // Extensions that always mean "key material", wherever they live.
 const SENSITIVE_EXTENSIONS = ['.pem', '.key', '.pfx', '.p12', '.keystore', '.jks'];
 
+// Windows reserved device names (with or without extension).
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
 function normalize(p) {
   return path.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
 }
@@ -51,6 +56,34 @@ function isInside(child, root) {
   const c = normalize(child);
   const r = normalize(root);
   return c === r || c.startsWith(r + path.sep.toLowerCase()) || c.startsWith(r + '/');
+}
+
+/**
+ * Resolves symlinks and Windows directory junctions on the closest existing
+ * ancestor, then re-attaches any not-yet-created trailing segments.
+ */
+function resolveRealTarget(target) {
+  const resolved = path.resolve(target);
+  let cursor = resolved;
+  const tail = [];
+  while (true) {
+    try {
+      const real = fs.realpathSync(cursor);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return resolved;
+      tail.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+function isInsideRoots(resolved, real, roots) {
+  return roots.some((root) => {
+    const realRoot = resolveRealTarget(root);
+    return isInside(resolved, root) && isInside(real, realRoot);
+  });
 }
 
 /**
@@ -64,14 +97,28 @@ function hasAlternateDataStream(target) {
   return rest.includes(':');
 }
 
+function stripTrailingDotsSpaces(name) {
+  return String(name || '').replace(/[. ]+$/, '');
+}
+
 function hasSensitiveSegment(target) {
   const segments = normalize(target).split(/[\\/]/).filter(Boolean);
   for (const seg of segments) {
-    if (SENSITIVE_SEGMENTS.includes(seg)) return seg;
+    const cleaned = stripTrailingDotsSpaces(seg);
+    if (SENSITIVE_SEGMENTS.includes(seg) || SENSITIVE_SEGMENTS.includes(cleaned)) return seg;
   }
   const base = path.basename(target).toLowerCase();
-  if (SENSITIVE_FILES.includes(base)) return base;
-  const ext = path.extname(base);
+  const cleanBase = stripTrailingDotsSpaces(base);
+  if (
+    SENSITIVE_FILES.includes(base) ||
+    SENSITIVE_FILES.includes(cleanBase) ||
+    cleanBase === '.env' ||
+    cleanBase.startsWith('.env.') ||
+    cleanBase.endsWith('.env')
+  ) {
+    return base;
+  }
+  const ext = path.extname(cleanBase);
   return SENSITIVE_EXTENSIONS.includes(ext) ? base : null;
 }
 
@@ -88,10 +135,11 @@ export function checkWritePath(target) {
   const resolved = path.resolve(target);
   if (!path.isAbsolute(resolved)) return { ok: false, reason: 'path must be absolute' };
 
-  const sensitive = hasSensitiveSegment(resolved);
+  const real = resolveRealTarget(resolved);
+  const sensitive = hasSensitiveSegment(resolved) || hasSensitiveSegment(real);
   if (sensitive) return { ok: false, reason: `protected location: ${sensitive}` };
 
-  if (!WRITE_ROOTS.some(root => isInside(resolved, root))) {
+  if (!isInsideRoots(resolved, real, WRITE_ROOTS)) {
     return { ok: false, reason: 'destination is outside the allowed folders (Desktop, Documents)' };
   }
   return { ok: true };
@@ -108,10 +156,11 @@ export function checkReadPath(target) {
   if (hasAlternateDataStream(target)) return { ok: false, reason: 'alternate data streams are not allowed' };
 
   const resolved = path.resolve(target);
-  const sensitive = hasSensitiveSegment(resolved);
+  const real = resolveRealTarget(resolved);
+  const sensitive = hasSensitiveSegment(resolved) || hasSensitiveSegment(real);
   if (sensitive) return { ok: false, reason: `protected location: ${sensitive}` };
 
-  if (!READ_ROOTS.some(root => isInside(resolved, root))) {
+  if (!isInsideRoots(resolved, real, READ_ROOTS)) {
     return { ok: false, reason: 'folder is outside the allowed read roots' };
   }
   return { ok: true };
@@ -203,5 +252,9 @@ export function checkFileName(name) {
   if (name.includes('\0')) return { ok: false, reason: 'invalid fileName' };
   if (name.includes(':')) return { ok: false, reason: 'fileName must not contain ":" (alternate data stream)' };
   if (/^[.]+$/.test(name)) return { ok: false, reason: 'invalid fileName' };
+  if (/[. ]$/.test(name)) return { ok: false, reason: 'fileName must not end with a dot or space' };
+  if (WINDOWS_RESERVED_NAME.test(name.trim())) {
+    return { ok: false, reason: `reserved Windows device name: ${name.trim()}` };
+  }
   return { ok: true };
 }

@@ -30,21 +30,21 @@ export const MAX_ARG_CHARS = 500;
  * manage disks/users/services/registry (system-level and irreversible), or they
  * fetch network content outside the audited network policy.
  */
-const DENY_VERBS = new Set([
+export const DENY_VERBS = new Set([
   // shells and script hosts — these ARE arbitrary execution
-  'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe',
-  'bash', 'sh', 'zsh', 'wsl', 'wsl.exe', 'cscript', 'cscript.exe',
-  'wscript', 'wscript.exe', 'mshta', 'mshta.exe', 'rundll32', 'rundll32.exe',
-  'installutil', 'regasm', 'regsvcs', 'conhost', 'start',
+  'cmd', 'powershell', 'pwsh', 'bash', 'sh', 'zsh', 'wsl',
+  'wt', 'windowsterminal', 'conhost', 'openconsole',
+  'cscript', 'wscript', 'mshta', 'rundll32', 'regsvr32',
+  'installutil', 'regasm', 'regsvcs', 'start',
   // disks, boot, firmware
-  'format', 'format.com', 'diskpart', 'diskpart.exe', 'bcdedit', 'bootrec',
+  'format', 'diskpart', 'bcdedit', 'bootrec',
   'mkfs', 'dd', 'fsutil', 'cipher', 'vssadmin', 'wbadmin', 'chkdsk',
   // accounts, registry, services, scheduled tasks, privilege
-  'reg', 'reg.exe', 'regedit', 'regedit.exe', 'net', 'net1', 'sc', 'sc.exe',
-  'wmic', 'wmic.exe', 'schtasks', 'at', 'runas', 'psexec', 'msiexec',
-  'takeown', 'icacls', 'netstat-mock', 'whoami-priv',
+  'reg', 'regedit', 'net', 'net1', 'sc',
+  'wmic', 'schtasks', 'at', 'runas', 'psexec', 'msiexec',
+  'takeown', 'icacls',
   // network fetch outside the network policy
-  'curl', 'curl.exe', 'wget', 'wget.exe', 'certutil', 'bitsadmin', 'ftp', 'tftp'
+  'curl', 'wget', 'certutil', 'bitsadmin', 'ftp', 'tftp'
 ]);
 
 /**
@@ -91,15 +91,45 @@ const SHELL_METACHARACTERS = /[;&|<>`]|\$\(|\r|\n/;
  * auto-approved while every argument passes that rule.
  * A rule returns null (fine) or a reason string.
  */
+const GIT_DANGEROUS_FLAGS = [
+  /^--no-index$/i,
+  /^--output(=|$)/i,
+  /^-o$/i,
+  /^--ext-diff$/i,
+  /^--textconv$/i,
+  /^-c$/i,
+  /^--config-env(=|$)/i,
+  /^--exec-path(=|$)/i,
+  /^--git-dir(=|$)/i,
+  /^--work-tree(=|$)/i
+];
+
+const NPM_DANGEROUS_FLAGS = [
+  /^--registry(=|$)/i,
+  /^--userconfig(=|$)/i,
+  /^--globalconfig(=|$)/i,
+  /^--script-shell(=|$)/i,
+  /^--prefix(=|$)/i
+];
+
 const ALLOWED = [
   {
     name: 'git',
     allow(args) {
+      const dangerous = args.find(a => GIT_DANGEROUS_FLAGS.some(re => re.test(a)));
+      if (dangerous) return `git flag "${dangerous}" is not auto-approved`;
+
       const sub = (args[0] || '').toLowerCase();
-      const readOnly = ['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'remote', 'describe', 'shortlog', 'blame'];
+      const readOnly = ['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'describe', 'shortlog', 'blame'];
       if (sub === 'branch') {
         const bad = args.slice(1).find(a => !/^(-a|-r|-v|-vv|--all|--list|--verbose|--remotes)$/.test(a));
         return bad ? `git branch with "${bad}" can modify branches` : null;
+      }
+      if (sub === 'remote') {
+        if (args.length === 1) return null;
+        const second = (args[1] || '').toLowerCase();
+        if (['-v', '--verbose', 'show', 'get-url'].includes(second)) return null;
+        return `git remote "${args[1]}" can modify repository config`;
       }
       if (!readOnly.includes(sub)) return 'git subcommand is not read-only';
       return null;
@@ -108,6 +138,8 @@ const ALLOWED = [
   {
     name: 'npm',
     allow(args) {
+      const dangerous = args.find(a => NPM_DANGEROUS_FLAGS.some(re => re.test(a)));
+      if (dangerous) return `npm flag "${dangerous}" is not auto-approved`;
       const sub = (args[0] || '').toLowerCase();
       return ['ls', 'list', 'outdated', 'view'].includes(sub) ? null : 'npm subcommand is not read-only';
     }
@@ -124,7 +156,13 @@ const ALLOWED = [
   { name: 'hostname', allow: () => null },
   { name: 'tasklist', allow: () => null },
   { name: 'tree', allow: () => null },
-  { name: 'ping', allow: () => null },
+  {
+    name: 'ping',
+    allow(args) {
+      if (args.some(a => /^-t$/i.test(a))) return 'continuous ping (-t) is not auto-approved';
+      return null;
+    }
+  },
   { name: 'where', allow: () => null },
   {
     name: 'whoami',
@@ -181,9 +219,10 @@ export function classifyCommand({ command, args } = {}) {
   }
 
   const lower = verb.toLowerCase();
+  const bare = lower.replace(/\.(exe|com|bat|cmd)$/i, '');
   const joined = [verb, ...list].join(' ');
 
-  if (DENY_VERBS.has(lower)) {
+  if (DENY_VERBS.has(lower) || DENY_VERBS.has(bare)) {
     return { decision: COMMAND_DECISION.DENY, reason: `"${verb}" is never executed by F.R.I.D.A.Y.` };
   }
   for (const pattern of DENY_PATTERNS) {
@@ -192,7 +231,7 @@ export function classifyCommand({ command, args } = {}) {
     }
   }
 
-  const entry = ALLOWED_BY_NAME.get(lower);
+  const entry = ALLOWED_BY_NAME.get(lower) || ALLOWED_BY_NAME.get(bare);
   if (entry && !SHELL_METACHARACTERS.test(joined)) {
     const why = entry.allow(list);
     if (!why) return { decision: COMMAND_DECISION.ALLOW, reason: '' };

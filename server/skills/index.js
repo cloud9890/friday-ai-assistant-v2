@@ -16,8 +16,11 @@ import search_local_files from './search_local_files.js';
 import list_dir from './list_dir.js';
 import read_file from './read_file.js';
 import write_file from './write_file.js';
+import edit_file from './edit_file.js';
+import move_path from './move_path.js';
 import create_folder from './create_folder.js';
 import delete_path from './delete_path.js';
+import restore_deleted_file from './restore_deleted_file.js';
 import create_document from './create_document.js';
 import search_web_summary from './search_web_summary.js';
 import inspect_and_interact_web from './inspect_and_interact_web.js';
@@ -38,6 +41,15 @@ import organize_files from './organize_files.js';
 import zip_folder from './zip_folder.js';
 import convert_image from './convert_image.js';
 import schedule_task from './schedule_task.js';
+import manage_directives from './manage_directives.js';
+import manage_routines from './manage_routines.js';
+import run_routine from './run_routine.js';
+import read_clipboard from './read_clipboard.js';
+import write_clipboard from './write_clipboard.js';
+import git_summary from './git_summary.js';
+import search_code from './search_code.js';
+import run_tests from './run_tests.js';
+import daily_briefing from './daily_briefing.js';
 
 export default [
   open_desktop_app,
@@ -53,8 +65,11 @@ export default [
   list_dir,
   read_file,
   write_file,
+  edit_file,
+  move_path,
   create_folder,
   delete_path,
+  restore_deleted_file,
   create_document,
   search_web_summary,
   inspect_and_interact_web,
@@ -74,5 +89,14 @@ export default [
   organize_files,
   zip_folder,
   convert_image,
-  schedule_task
+  schedule_task,
+  manage_directives,
+  manage_routines,
+  run_routine,
+  read_clipboard,
+  write_clipboard,
+  git_summary,
+  search_code,
+  run_tests,
+  daily_briefing
 ];

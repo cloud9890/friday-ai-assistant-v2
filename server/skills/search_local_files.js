@@ -5,23 +5,31 @@
 import fs from 'fs';
 import path from 'path';
 import { RISK, CONFIRMATION, PERMISSION } from '../security/risk.js';
+import { checkReadPath } from '../security/path-policy.js';
 import { desktopDir, documentsDir, homeDir } from '../lib/paths.js';
 
 function searchLocalFiles(query, dirs) {
   const matches = [];
-  const cleanQ = query.toLowerCase();
+  const cleanQ = String(query || '').toLowerCase();
+  if (!cleanQ) return matches;
   for (const dir of dirs) {
+    let entries;
     try {
       if (!fs.existsSync(dir)) continue;
-      for (const f of fs.readdirSync(dir)) {
-        if (f.toLowerCase().includes(cleanQ)) {
-          const fullPath = path.join(dir, f);
-          const stat = fs.statSync(fullPath);
-          matches.push({ name: f, path: fullPath, isDir: stat.isDirectory() });
-          if (matches.length >= 15) return matches;
-        }
-      }
-    } catch (e) { /* unreadable dir: skip */ }
+      entries = fs.readdirSync(dir);
+    } catch { continue; }
+
+    for (const f of entries) {
+      if (f.startsWith('.')) continue; // skip hidden dotfiles/folders (.env, .ssh, .npmrc, etc.)
+      if (!f.toLowerCase().includes(cleanQ)) continue;
+      const fullPath = path.join(dir, f);
+      if (!checkReadPath(fullPath).ok) continue;
+      try {
+        const stat = fs.statSync(fullPath);
+        matches.push({ name: f, path: fullPath, isDir: stat.isDirectory() });
+        if (matches.length >= 15) return matches;
+      } catch { /* broken symlink or unreadable entry: skip without aborting dir */ }
+    }
   }
   return matches;
 }

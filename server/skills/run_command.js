@@ -7,6 +7,8 @@
    ========================================================================== */
 
 import { execFile } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 import { RISK, CONFIRMATION, PERMISSION } from '../security/risk.js';
 import { describeCommand } from '../security/command-policy.js';
 import { homeDir } from '../lib/paths.js';
@@ -14,6 +16,24 @@ import { homeDir } from '../lib/paths.js';
 export const DEFAULT_TIMEOUT_MS = 15000;
 export const MAX_OUTPUT_CHARS = 8000;
 const MAX_BUFFER_BYTES = 200000;
+
+/**
+ * On Windows, `npm` and `npx` ship as `.cmd` shims, which `execFile(..., { shell: false })`
+ * rejects with ENOENT/EINVAL. Resolve them directly to Node + `npm-cli.js` so we
+ * still execute strictly argv-only with zero shell involvement.
+ */
+function resolveExecutable(command, args, execFileImpl) {
+  if (process.platform === 'win32' && execFileImpl === execFile) {
+    const lower = String(command || '').toLowerCase();
+    if (lower === 'npm' || lower === 'npx') {
+      const cli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', `${lower}-cli.js`);
+      if (fs.existsSync(cli)) {
+        return { bin: process.execPath, argv: [cli, ...args] };
+      }
+    }
+  }
+  return { bin: command, argv: args };
+}
 
 /**
  * Runs the command and always resolves to a plain result object (never throws),
@@ -31,10 +51,11 @@ export function runCommand({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   execFileImpl = execFile
 } = {}) {
+  const { bin, argv } = resolveExecutable(command, args, execFileImpl);
   return new Promise((resolve) => {
     execFileImpl(
-      command,
-      args,
+      bin,
+      argv,
       {
         cwd,
         timeout: timeoutMs,

@@ -1,16 +1,22 @@
 /* Memory store: facts and episodes persist, search and delete behave. */
-import { test, beforeEach } from 'node:test';
+import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
 // Point the store at a scratch directory before importing it.
+const origCwd = process.cwd();
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-mem-'));
 process.chdir(scratch);
 const { saveFact, deleteFact, allFacts, searchFacts, recentFacts, appendEpisode, lastEpisodes } =
   await import('../../server/memory/store.js');
 const { memoryContextBlock } = await import('../../server/memory/context.js');
+
+after(() => {
+  process.chdir(origCwd);
+  fs.rmSync(scratch, { recursive: true, force: true });
+});
 
 beforeEach(() => {
   for (const f of allFacts()) deleteFact(f.key);

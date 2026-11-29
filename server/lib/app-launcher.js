@@ -62,12 +62,15 @@ export function primeStartAppsCache() {
 export function findStartApp(appName) {
   if (!startAppsCache) return null;
   const clean = String(appName).toLowerCase().trim();
+  if (clean.length < 2) return null;
   if (startAppsCache.has(clean)) return `shell:AppsFolder\\${startAppsCache.get(clean)}`;
   const hits = [...startAppsCache.entries()].filter(([name]) => name.includes(clean));
   return hits.length === 1 ? `shell:AppsFolder\\${hits[0][1]}` : null;
 }
 
 export function findAppShortcut(appName) {
+  const clean = String(appName || '').toLowerCase().trim();
+  if (clean.length < 2) return null;
   const pathsToSearch = [
     path.join(homeDir, 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
     path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
@@ -83,7 +86,7 @@ export function findAppShortcut(appName) {
         if (file.isDirectory()) {
           const res = searchDir(path.join(dirPath, file.name));
           if (res) return res;
-        } else if (file.name.toLowerCase().includes(appName.toLowerCase()) && file.name.toLowerCase().endsWith('.lnk')) {
+        } else if (file.name.toLowerCase().includes(clean) && file.name.toLowerCase().endsWith('.lnk')) {
           return path.join(dirPath, file.name);
         }
       }
@@ -98,12 +101,46 @@ export function findAppShortcut(appName) {
   return null;
 }
 
+const MAC_APP_NAMES = {
+  'notepad.exe': 'TextEdit',
+  'calc.exe': 'Calculator',
+  'code': 'Visual Studio Code',
+  'chrome.exe': 'Google Chrome',
+  'explorer.exe': 'Finder'
+};
+
+const LINUX_BINARIES = {
+  'notepad.exe': 'gedit',
+  'calc.exe': 'gnome-calculator',
+  'code': 'code',
+  'chrome.exe': 'google-chrome',
+  'explorer.exe': 'xdg-open'
+};
+
 export function launchInInteractiveSession(target) {
   return new Promise((resolve) => {
+    const val = String(target);
+    if (process.platform === 'darwin') {
+      const isUrl = /^https?:\/\//i.test(val);
+      const args = isUrl ? [val] : ['-a', MAC_APP_NAMES[val.toLowerCase()] || val];
+      execFile('open', args, { timeout: 10000 }, (err) => resolve(!err));
+      return;
+    }
+    if (process.platform !== 'win32') {
+      if (/^https?:\/\//i.test(val)) {
+        execFile('xdg-open', [val], { timeout: 10000 }, (err) => resolve(!err));
+        return;
+      }
+      const bin = LINUX_BINARIES[val.toLowerCase()] || val.replace(/\.exe$/i, '');
+      const args = bin === 'xdg-open' ? [homeDir] : [];
+      execFile(bin, args, { timeout: 10000 }, (err) => resolve(!err));
+      return;
+    }
+
     // UWP apps launch through the shell: namespace via explorer.
-    if (String(target).startsWith('shell:')) {
-      execFile('explorer.exe', [target], { timeout: 10000 }, (err) => {
-        if (err) console.warn(`  ❌ Launch failed for "${target}":`, err.message);
+    if (val.startsWith('shell:')) {
+      execFile('explorer.exe', [val], { timeout: 10000 }, (err) => {
+        if (err) console.warn(`  ❌ Launch failed for "${val}":`, err.message);
         resolve(!err);
       });
       return;
@@ -116,16 +153,16 @@ export function launchInInteractiveSession(target) {
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:FRIDAY_LAUNCH'],
-      { timeout: 10000, windowsHide: true, env: { ...process.env, FRIDAY_LAUNCH: String(target) } },
+      { timeout: 10000, windowsHide: true, env: { ...process.env, FRIDAY_LAUNCH: val } },
       (err) => {
         if (err) {
-          console.warn(`  ❌ Launch failed for "${target}":`, err.message);
+          console.warn(`  ❌ Launch failed for "${val}":`, err.message);
           // Last resort: let the shell namespace open the path (still argv-only).
-          execFile('explorer.exe', [String(target)], { timeout: 10000 }, (err2) => {
+          execFile('explorer.exe', [val], { timeout: 10000 }, (err2) => {
             resolve(!err2);
           });
         } else {
-          console.log(`  ✅ Launched: "${target}"`);
+          console.log(`  ✅ Launched: "${val}"`);
           resolve(true);
         }
       }

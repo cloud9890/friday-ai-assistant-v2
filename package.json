@@ -3,7 +3,10 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "F.R.I.D.A.Y. Stark Tactical HUD - UI/UX-only front-end build.",
+  "description": "F.R.I.D.A.Y. Stark Tactical AI Assistant — kernel-gated agentic HUD with local desktop, web, and knowledge automation.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "vite --port 5173",
     "build": "vite build",
@@ -11,7 +14,6 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@formkit/auto-animate": "^0.10.0",
     "docx": "^8.5.0",
     "mammoth": "^1.13.0",
     "pdf-parse": "^1.1.1",

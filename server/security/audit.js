@@ -19,6 +19,12 @@ const SECRET_KEY = /(key|token|secret|password|passwd|authorization|auth|cookie|
 const SECRET_VALUE_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{12,}\b/g,
   /\bgsk_[A-Za-z0-9_-]{12,}\b/g,
+  /\bghp_[A-Za-z0-9]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+  /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z ]+ )?PRIVATE KEY-----/g,
   /\bBearer\s+[A-Za-z0-9._-]{12,}\b/gi,
   /\bxi-api-key\b/gi
 ];
@@ -79,9 +85,14 @@ export function hashTarget(value) {
   return `sha256:${digest}`;
 }
 
-function ensureDir() {
+function currentAuditFile() {
+  return process.env.FRIDAY_AUDIT_LOG ? path.resolve(process.env.FRIDAY_AUDIT_LOG) : AUDIT_FILE;
+}
+
+function ensureDir(file) {
   try {
-    if (!fs.existsSync(AUDIT_DIR)) fs.mkdirSync(AUDIT_DIR, { recursive: true });
+    const dir = path.dirname(file);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     return true;
   } catch {
     return false;
@@ -100,7 +111,8 @@ function ensureDir() {
  */
 export function auditEvent(event = {}) {
   try {
-    if (!ensureDir()) {
+    const file = currentAuditFile();
+    if (!ensureDir(file)) {
       console.log('⚠ F.R.I.D.A.Y. audit: cannot create data/ directory');
       return;
     }
@@ -117,12 +129,58 @@ export function auditEvent(event = {}) {
       durationMs: typeof event.durationMs === 'number' ? event.durationMs : null,
       taskId: event.taskId || null
     });
-    fs.appendFileSync(AUDIT_FILE, line + '\n', 'utf8');
+    fs.appendFileSync(file, line + '\n', 'utf8');
   } catch (e) {
     console.log('⚠ F.R.I.D.A.Y. audit write skipped:', e.message);
   }
 }
 
 export function auditFilePath() {
-  return AUDIT_FILE;
+  return currentAuditFile();
+}
+
+/**
+ * Redacts credentials inside an arbitrary text snippet without truncating it
+ * to MAX_STRING (used by clipboard_read and similar text scrubbers).
+ * Returns `{ text, redactedCount }`.
+ */
+export function scrubSecrets(text) {
+  let out = String(text ?? '');
+  let redactedCount = 0;
+  for (const re of SECRET_VALUE_PATTERNS) {
+    re.lastIndex = 0;
+    out = out.replace(re, () => { redactedCount++; return '[REDACTED]'; });
+  }
+  return { text: out, redactedCount };
+}
+
+/**
+ * Reads the newest entries from the audit trail (newest first) with optional
+ * filtering by decision or tool name. Never throws.
+ */
+export function readAuditLog({ limit = 60, decision = null, tool = null } = {}) {
+  try {
+    const file = currentAuditFile();
+    if (!fs.existsSync(file)) return [];
+    const raw = fs.readFileSync(file, 'utf8');
+    const lines = raw.split('\n');
+    const out = [];
+    const max = Math.max(1, Math.min(500, Number(limit) || 60));
+    const decFilter = decision ? String(decision).toLowerCase() : null;
+    const toolFilter = tool ? String(tool).toLowerCase() : null;
+
+    for (let i = lines.length - 1; i >= 0 && out.length < max; i--) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (decFilter && String(entry.decision || '').toLowerCase() !== decFilter) continue;
+        if (toolFilter && !String(entry.tool || '').toLowerCase().includes(toolFilter)) continue;
+        out.push(entry);
+      } catch { /* ignore torn line */ }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }

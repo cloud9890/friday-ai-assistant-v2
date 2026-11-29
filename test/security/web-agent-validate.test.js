@@ -58,9 +58,11 @@ test('scroll direction is whitelisted and defaults to down', () => {
   assert.equal(validateDirection('__proto__'), 'down');
 });
 
-test('element ids are non-empty strings only', () => {
+test('element ids strictly match el-<digits> to prevent CSS selector injection', () => {
   assert.equal(validateElementId('el-12'), 'el-12');
   assert.equal(validateElementId('  el-3  '), 'el-3');
+  assert.equal(validateElementId('el-1"], button[type="submit'), null);
+  assert.equal(validateElementId('button'), null);
   assert.equal(validateElementId(''), null);
   assert.equal(validateElementId('   '), null);
   assert.equal(validateElementId(null), null);

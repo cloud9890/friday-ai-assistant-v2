@@ -17,12 +17,22 @@ says so instead of inventing data.
   the same request so the conversation keeps flowing. The reply reports which
   provider served it. Set `AI_PROVIDER=ollama` only to force local-first
   (offline work).
-- **Agentic control of your PC** — the model can run real tools through a
-  kernel-gated agent loop (`/api/agent`): launch desktop apps, create folders,
-  write/read files, search files, create `.docx` documents, control
-  volume/media, and report live CPU/memory/battery. **Destructive actions
-  (deleting a file or folder) always pause and require your explicit CONFIRM
-  in the UI.**
+- **Agentic control of your PC (47 built-in skills + MCP)** — the model can
+  run real tools through a kernel-gated agent loop (`/api/agent`): launch
+  desktop apps, create folders, read/write/edit (`edit_file`) and move/rename
+  (`move_path`) files, search files, create `.docx` documents, organize/zip/
+  convert files, control volume/media, read/write clipboard (with secret
+  scrubbing), inspect Git status/diff (`git_summary`), search source code
+  (`search_code`), run project tests (`run_tests`), compile a **Daily Briefing**
+  (`daily_briefing`), manage Directives & named **Routines**, and report live
+  CPU/memory/disk/battery. **Deletions default to recoverable soft-trash
+  (`restore_deleted_file` / Control Center Soft-Trash tab) and still require
+  explicit CONFIRM in the UI.**
+- **MCP (Model Context Protocol) bridge** — connect local stdio MCP servers
+  from the HUD Control Center (`data/mcp-servers.json`). Every discovered MCP
+  tool (`mcp__<server>__<tool>`) is dynamically authorized by the policy kernel
+  (`mcp:call`, confirmation-gated unless explicitly marked read-only), audited,
+  and wrapped with untrusted-output framing. Shell executables are hard-blocked.
 - **Native app UI control** — `control_desktop_app` drives real Windows apps
   through the OS accessibility layer (UI Automation), with a computer-use
   discipline: list running apps, observe a window's semantic element tree
@@ -33,18 +43,37 @@ says so instead of inventing data.
   screenshots with vision analysis are the fallback for UIs the tree can't
   see. Shell windows (cmd/PowerShell) are hard-blocked from automation —
   both in the policy kernel and again at execution time.
-- **Long-term memory** — Friday remembers facts and preferences across
-  restarts ("remember that…", "what do you remember about me?"), plus an
-  episodic log of recent interactions injected into every conversation.
-- **Proactive reminders & tasks** — Friday can act on her own schedule:
-  "remind me in 10 minutes to stretch" or "remind me at 17:30 to call Pepper".
-  Jobs persist in `data/jobs.json` and **survive a restart** (anything that
-  came due while the server was down fires on boot). When one lands you get a
-  native Windows toast, a live HUD alert on the SCHEDULE card, and a spoken
-  line. Manage them by voice — *"what's on my schedule?"*, *"cancel the
-  stretch reminder"* — and `send_notification` covers one-off alerts. The
-  timestamp is certified by the policy kernel (`schedule:write`) before
-  anything is stored.
+- **Multi-session chat, Safe Markdown & Multimodal Attachments** — switch,
+  create, delete, or export chat sessions as Markdown (`/api/sessions`).
+  Assistant replies render safe DOM-built Markdown with syntax-labeled code
+  blocks and one-click **Copy** buttons. Paste screenshots (`Ctrl+V`), drag and
+  drop files, or click the attach icon to send images and code/text files
+  directly into the conversation.
+- **Long-term memory (with inline HUD CRUD)** — Friday remembers facts and
+  preferences across restarts ("remember that…", "what do you remember about
+  me?"), plus an episodic log of recent interactions. Add, edit, or delete
+  stored facts directly in the MEMORY CORE HUD card.
+- **Hybrid RAG Knowledge Base** — local semantic + BM25 Reciprocal Rank Fusion
+  retrieval over `.txt`, `.md`, `.pdf`, `.docx`, `.xlsx`, `.pptx`, HTML, and
+  code files, plus opt-in Vision OCR for images. Index any allowed folder
+  asynchronously with live progress & cancellation, enable live folder watching
+  to auto-re-index changes, and remove sources directly from the HUD.
+- **Recurring schedules, Snooze & Run History** — Friday sets one-shot or
+  recurring reminders and read-only scheduled tasks (`daily`, `weekdays`,
+  `hourly`, `every N hours`) that persist in `data/jobs.json` and survive
+  restarts. Snooze (+10m) or cancel jobs from the SCHEDULE card or toast alerts,
+  and inspect past executions in the History tab.
+- **Voice UX** — always-on wake word ("Friday…"), header **Mic Mute** toggle,
+  **Push-to-Talk (`Ctrl+Space` or PTT button)**, visible **STOP** button (`Esc`
+  or voice barge-in "Friday, stop"), and **sentence-chunked streaming TTS** so
+  speech starts on the first completed sentence while the reply continues
+  streaming.
+- **Live Host Telemetry, Persisted Audit Log & Control Center** — real OS CPU,
+  RAM, disk, and uptime meters (`/api/telemetry`), filterable persisted policy
+  audit viewer (`ALL / ALLOW / DENY` from `data/audit.jsonl`), server-backed
+  Directives (shared between HUD & voice with automatic legacy `localStorage`
+  migration), named multi-step **Routines**, and a **Control Center** modal for
+  live runtime settings, MCP server management, and Soft-Trash recovery.
 - **Screen awareness** — toggle SHARE SCREEN in the header and Friday can see
   your display: "look at my screen and read this error".
 - **Streaming responses** — replies stream in token-by-token and every tool
@@ -101,17 +130,28 @@ the model can *request* an action, but only the kernel *authorises* it. Every
 capability is a **skill file** (`server/skills/`) that declares its own risk,
 permissions and policy hints — the registry generates the permission table, so
 ungated capabilities cannot exist. Filesystem access is limited to
-Desktop/Documents with traversal, UNC and sensitive-location rejection; only
-vetted applications can be launched; the web agent may only visit public
-http(s) hosts (SSRF-protected); every decision is appended to
-`data/audit.jsonl`; and `/api/*` rejects non-local Host headers and
-cross-site Origins. Every `/api/*` request (other than the liveness route)
-also requires a local session cookie — an HttpOnly, `SameSite=Strict`
-`friday_sid` token issued to the same-origin UI when it loads. Deletion
-requires an explicit user confirmation in the UI
-before it executes, and proactive reminders are time-certified by the same
-kernel (`schedule:write`: an ISO timestamp or a bounded delay, never a past
-time). Policy regression tests: `npm test`.
+Desktop/Documents with symlink, traversal, UNC, ADS, `.env*`, and sensitive-location
+rejection; only vetted applications can be launched; `run_command` executes with
+`shell: false` and a strict verb/flag policy; the web agent blocks SSRF,
+cloud metadata, FRIDAY's own UI ports, and sensitive auth/banking hosts; every
+decision is appended to `data/audit.jsonl`; and `/api/*` enforces same-origin
+loopback host checks plus an HttpOnly `SameSite=Strict` `friday_sid` session
+cookie. See [`SECURITY.md`](./SECURITY.md) for the full security architecture
+and run `npm test` for the security regression suite.
+
+## Platform notes
+
+- **Windows 10/11** — full feature set, including native Windows UI Automation
+  (`control_desktop_app`), volume/media controls, desktop app launching,
+  clipboard, `zip_folder`, `convert_image`, and Windows WinRT toast notifications.
+- **macOS / Linux** — AI chat, streaming agent loop, memory, hybrid RAG
+  knowledge base, Puppeteer web agent, filesystem & developer skills, MCP
+  servers, live host telemetry, cross-platform desktop app launch (`open -a` /
+  `xdg-open`), native notifications (`osascript` / `notify-send`), clipboard
+  (`pbcopy`/`pbpaste` / `wl-copy`/`xclip`), volume/media controls, `zip_folder`,
+  and `convert_image` (`sips` / ImageMagick / `ffmpeg`) all run natively;
+  Windows-only UIA automation returns a clear unsupported message.
+  messages rather than crashing.
 
 ## Setup
 
@@ -166,13 +206,18 @@ npm run preview
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/agent` | POST | Agentic turn: model reasoning + kernel-gated tool execution |
-| `/api/chat` | POST | Plain chat completion (cloud / Ollama) |
-| `/api/tts` | POST | ElevenLabs speech audio (audio/mpeg) |
+| `/api/auth/session` | POST | Issues the `HttpOnly`, `SameSite=Strict` `friday_sid` session cookie |
 | `/api/health` | GET | Provider status; also used to measure link latency |
+| `/api/agent` | POST | Agentic turn: model reasoning + kernel-gated tool execution (SSE stream) |
+| `/api/chat` | POST | Plain chat completion (OpenRouter / Groq / Ollama) |
+| `/api/tts` | POST | ElevenLabs speech audio (`audio/mpeg`) |
+| `/api/stt` | POST | Server-side Groq Whisper speech transcription |
 | `/api/memory` | GET | Long-term memory snapshot for the HUD card |
-| `/api/tasks` | GET | Pending reminders for the HUD schedule card |
+| `/api/tasks` | GET | Pending reminders/tasks for the HUD schedule card |
 | `/api/notifications` | GET | Proactive alerts newer than `?since=<id>` (no `since` = seed only) |
+| `/api/knowledge/stats` | GET | Indexed knowledge base file/chunk count and status |
+| `/api/knowledge/index` | POST | Kernel-gated folder indexing into the local vector store |
+| `/api/knowledge/search` | POST | Kernel-gated hybrid semantic + lexical knowledge search |
 
 ## Project layout
 
@@ -182,21 +227,24 @@ style.css               HUD styling & animations
 app.js                  Core controller (agent client, voice, screen share)
 ui-manager.js           Chat / voice-status / confirmation rendering
 sound-fx.js             Web Audio SFX synthesizer
-vite-plugin-ai.js       Same-origin AI/TTS proxy (keys never reach the client)
-vite-plugin-agent.js    /api/agent — kernel-gated, SSE-streaming agent endpoint
-js/ai-client.js         Browser client for the proxy + streaming agent
-js/voice.js             Always-on wake word engine (STT + TTS + barge-in)
+SECURITY.md             Security architecture and threat model
+vite-plugin-ai.js       Same-origin AI/TTS/STT proxy (keys never reach the client)
+vite-plugin-agent.js    /api/agent, memory, tasks, notifications & knowledge routes
+js/ai-client.js         Browser client (session auth, SSE streaming, retries)
+js/voice.js             Always-on wake word engine (Web Speech / server STT + TTS + barge-in)
 js/screen.js            Screen-share frame capture for vision
 js/visualizer.js        Arc reactor + spectrum canvas
 js/telemetry.js         Real browser metrics
 js/diagnostics.js       Real full-diagnostic runner
 js/directives.js        Task log (localStorage persistence)
-server/skills/          One file per capability — the plugin registry
-server/agent/           ReAct loop, streaming, system prompt
-server/security/        Policy kernel, path/network/app policies, audit trail
+server/middleware/      Localhost host/origin guard & session-cookie auth
+server/skills/          35 self-contained skills + plugin registry
+server/agent/           ReAct loop, confirmation pause/resume, system prompt
+server/security/        Policy kernel, path/network/app/command policies, audit trail
 server/memory/          Persistent long-term memory (facts + episodes)
 server/web-agent/       Puppeteer browser automation engine
-server/lib/             Providers (cloud/Ollama), app launcher, docx writer,
-                        paths, scheduler (proactive jobs), notifier (toasts)
-test/                   Policy, registry and memory regression tests (npm test)
+server/desktop-agent/   Windows UI Automation & window capture PowerShell bridge
+server/lib/             Providers, HTTP utils, safe-fetch, embeddings, vector store,
+                        app launcher, docx writer, paths, scheduler, notifier
+test/                   Security, agent, web-agent, skill & lib regression tests (npm test)
 ```

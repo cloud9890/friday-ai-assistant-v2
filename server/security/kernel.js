@@ -14,6 +14,8 @@ import { checkWritePath, checkReadPath, checkDeletePath, checkFileName, checkInd
 import { classifyCommand, COMMAND_DECISION } from './command-policy.js';
 import { policyHints } from '../skills/registry.js';
 import { documentsDir, desktopDir, homeDir } from '../lib/paths.js';
+import { normalizeRecurrence } from '../lib/schedule-time.js';
+import { parseMcpToolName, getMcpServerSpec } from '../lib/mcp-client.js';
 import { auditEvent } from './audit.js';
 
 function fail(reason) {
@@ -57,6 +59,11 @@ function checkScheduleTime(args, { requireText = true } = {}) {
     if (delta < -60000) return 'when is in the past';
     if (delta > 366 * 24 * 60 * 60 * 1000) return 'when must be within the next year';
   }
+
+  if (args.recurrence !== undefined && args.recurrence !== null && args.recurrence !== '') {
+    const rec = normalizeRecurrence(args.recurrence);
+    if (!rec.ok) return rec.reason;
+  }
   return null;
 }
 
@@ -85,8 +92,8 @@ function checkPermission(permission, args, tool) {
     }
 
     case PERMISSION.SCRIPT_EXECUTE: {
-      // Macros: every step is validated before any step runs (fail closed).
-      const steps = args.steps;
+      // Macros & named routines: every step is validated before any step runs (fail closed).
+      const steps = Array.isArray(args.__steps) ? args.__steps : args.steps;
       if (!Array.isArray(steps)) return { reason: 'steps must be an array' };
       if (steps.length === 0 || steps.length > 20) {
         return { reason: 'steps must contain between 1 and 20 items' };
@@ -97,7 +104,7 @@ function checkPermission(permission, args, tool) {
         if (step.type === 'app') {
           const app = resolveApp(step.target);
           if (!app.ok) return { reason: `macro app step: ${app.reason}` };
-          if (app.target && SENSITIVE_EXECUTABLES.has(String(app.target).toLowerCase())) {
+          if (app.sensitive || (app.target && SENSITIVE_EXECUTABLES.has(String(app.target).toLowerCase()))) {
             return { reason: `macro cannot launch ${app.target}` };
           }
         } else if (step.type === 'url') {
@@ -120,10 +127,11 @@ function checkPermission(permission, args, tool) {
         const file = checkFileName(args.__fileName);
         if (!file.ok) return { reason: file.reason };
       }
-      if (args.__targetPath !== undefined) {
-        const dest = checkWritePath(args.__targetPath);
-        if (!dest.ok) return { reason: dest.reason };
+      if (args.__targetPath === undefined) {
+        return { reason: 'write destination path was not resolved (fail closed)' };
       }
+      const dest = checkWritePath(args.__targetPath);
+      if (!dest.ok) return { reason: dest.reason };
       return null;
     }
 
@@ -134,11 +142,16 @@ function checkPermission(permission, args, tool) {
         const file = checkFileName(args.__fileName);
         if (!file.ok) return { reason: file.reason };
       }
-      if (args.__targetPath !== undefined) {
+      const hasTarget = args.__targetPath !== undefined;
+      const hasDirs = Array.isArray(args.__readDirs) && args.__readDirs.length > 0;
+      if (!hasTarget && !hasDirs) {
+        return { reason: 'read path was not resolved (fail closed)' };
+      }
+      if (hasTarget) {
         const target = checkReadPath(args.__targetPath);
         if (!target.ok) return { reason: target.reason };
       }
-      if (Array.isArray(args.__readDirs)) {
+      if (hasDirs) {
         for (const dir of args.__readDirs) {
           const check = checkReadPath(dir);
           if (!check.ok) return { reason: check.reason };
@@ -156,11 +169,16 @@ function checkPermission(permission, args, tool) {
         const file = checkFileName(args.__fileName);
         if (!file.ok) return { reason: file.reason };
       }
-      if (args.__targetPath !== undefined) {
+      const hasTarget = args.__targetPath !== undefined;
+      const hasDirs = Array.isArray(args.__readDirs) && args.__readDirs.length > 0;
+      if (tool !== 'search_knowledge' && !hasTarget && !hasDirs) {
+        return { reason: 'index path was not resolved (fail closed)' };
+      }
+      if (hasTarget) {
         const target = checkIndexPath(args.__targetPath);
         if (!target.ok) return { reason: target.reason };
       }
-      if (Array.isArray(args.__readDirs)) {
+      if (hasDirs) {
         for (const dir of args.__readDirs) {
           const check = checkIndexPath(dir);
           if (!check.ok) return { reason: check.reason };
@@ -186,10 +204,15 @@ function checkPermission(permission, args, tool) {
     }
 
     case PERMISSION.DELETE_FILES: {
-      if (args.__targetPath !== undefined) {
-        const dest = checkDeletePath(args.__targetPath);
-        if (!dest.ok) return { reason: dest.reason };
+      if (args.__fileName !== undefined) {
+        const file = checkFileName(args.__fileName);
+        if (!file.ok) return { reason: file.reason };
       }
+      if (args.__targetPath === undefined) {
+        return { reason: 'delete target path was not resolved (fail closed)' };
+      }
+      const dest = checkDeletePath(args.__targetPath);
+      if (!dest.ok) return { reason: dest.reason };
       return null;
     }
 
@@ -320,11 +343,28 @@ export function authorize(request = {}) {
   const args = { ...(request.args || {}) };
 
   // Internal hints travel alongside args but are not part of the tool schema.
-  for (const key of ['__fileName', '__targetPath', '__readDirs', '__moves', '__schedule', '__viaAgent']) {
+  for (const key of ['__fileName', '__targetPath', '__readDirs', '__moves', '__schedule', '__steps', '__viaAgent', '__policyError']) {
     if (request[key] !== undefined) args[key] = request[key];
   }
 
-  const meta = getToolMetadata(tool);
+  let meta = getToolMetadata(tool);
+  let isMcpTool = false;
+  if (!meta) {
+    const parsedMcp = parseMcpToolName(tool);
+    if (parsedMcp) {
+      const spec = getMcpServerSpec(parsedMcp.server);
+      if (spec) {
+        isMcpTool = true;
+        meta = {
+          risk: spec.readOnly ? RISK.MEDIUM : RISK.HIGH,
+          permissions: [PERMISSION.MCP_CALL],
+          confirmation: spec.readOnly ? CONFIRMATION.NONE : CONFIRMATION.ALWAYS,
+          inputSchema: null,
+          schedulable: false
+        };
+      }
+    }
+  }
 
   const finish = (result) => {
     auditEvent({
@@ -335,7 +375,7 @@ export function authorize(request = {}) {
       decision: result.decision,
       reason: result.reason,
       target: args.__targetPath || args.appName || args.url || args.query || args.command || null,
-      outcome: 'authorized',
+      outcome: result.decision === DECISION.ALLOW ? 'authorized' : 'denied',
       durationMs: Date.now() - started,
       taskId
     });
@@ -361,11 +401,28 @@ export function authorize(request = {}) {
   }
 
   // 3. Argument shape validation (schema-first; unknown keys are dropped).
-  const shape = validateInput(meta.inputSchema, args);
-  if (!shape.ok) {
-    return finish(fail(shape.reason));
+  // Connected MCP tools carry dynamic schemas managed by their server, so we
+  // preserve plain-object arguments without stripping dynamic MCP parameters.
+  if (isMcpTool) {
+    const clean = {};
+    for (const [k, v] of Object.entries(request.args || {})) {
+      if (!k.startsWith('__') && k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+        clean[k] = v;
+      }
+    }
+    args.__clean = clean;
+  } else {
+    const shape = validateInput(meta.inputSchema, args);
+    if (!shape.ok) {
+      return finish(fail(shape.reason));
+    }
+    args.__clean = shape.clean;
   }
-  args.__clean = shape.clean;
+
+  // 3.5 Explicit hint-resolution failure from policyHints() fails closed.
+  if (typeof args.__policyError === 'string' && args.__policyError.trim()) {
+    return finish(fail(args.__policyError.trim()));
+  }
 
   // 4. Permission-specific policy.
   for (const permission of meta.permissions) {

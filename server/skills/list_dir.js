@@ -21,11 +21,13 @@ export default {
 
   policyHints(args) {
     const dir = resolveParent(args.parent);
-    return dir ? { __readDirs: [dir] } : {};
+    if (!dir) return { __policyError: 'parent must be "desktop" or "documents"' };
+    return { __readDirs: [dir] };
   },
 
   execute(args, ctx, hints) {
     const dir = (hints.__readDirs || [])[0];
+    if (!dir) return 'Error: directory was not certified.';
     const entries = fs.readdirSync(dir, { withFileTypes: true })
       .map(e => `${e.name}${e.isDirectory() ? '/' : ''}`);
     return entries.length === 0 ? 'The folder is empty.' : `Entries:\n${entries.join('\n')}`;

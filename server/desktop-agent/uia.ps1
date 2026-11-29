@@ -32,7 +32,7 @@ Add-Type -Namespace Native -Name Mouse -MemberDefinition @'
 '@
 
 # Never automate a shell window: typing there is arbitrary command execution.
-$SENSITIVE = @('cmd', 'powershell', 'pwsh', 'wscript', 'cscript', 'mshta')
+$SENSITIVE = @('cmd', 'powershell', 'pwsh', 'wscript', 'cscript', 'mshta', 'windowsterminal', 'wt', 'conhost', 'openconsole', 'wsl', 'bash')
 
 function Out-Json($obj) {
   Write-Output ($obj | ConvertTo-Json -Depth 6 -Compress)
@@ -109,17 +109,22 @@ function Get-SupportedPatterns($el) {
   return $found
 }
 
-function Get-ElementValue($el) {
+function Get-ElementValue($el, [int]$maxLen = 80) {
   try {
     $vp = $null
     if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
       if ($vp.Current.IsPassword) { return '' }
       $v = [string]$vp.Current.Value
-      if ($v.Length -gt 80) { return $v.Substring(0, 80) }
+      if ($maxLen -gt 0 -and $v.Length -gt $maxLen) { return $v.Substring(0, $maxLen) }
       return $v
     }
   } catch {}
   return ''
+}
+
+function Get-FreshTitle($proc) {
+  try { $proc.Refresh() } catch {}
+  return [string]$proc.MainWindowTitle
 }
 
 function Get-RectJson($el) {
@@ -132,8 +137,8 @@ function Get-RectJson($el) {
 
 $script:walked = New-Object System.Collections.ArrayList
 
-function Walk([System.Windows.Automation.AutomationElement]$el, [int]$depth) {
-  if ($script:walked.Count -ge $MaxElements) { return }
+function Walk([System.Windows.Automation.AutomationElement]$el, [int]$depth, [int]$limit = $MaxElements) {
+  if ($script:walked.Count -ge $limit) { return }
   $role = ''
   try { $role = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', '' } catch { $role = 'Unknown' }
   $info = [ordered]@{
@@ -152,7 +157,7 @@ function Walk([System.Windows.Automation.AutomationElement]$el, [int]$depth) {
   if ($depth -ge 8) { return }
   try {
     $kids = $el.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($k in $kids) { Walk $k ($depth + 1) }
+    foreach ($k in $kids) { Walk $k ($depth + 1) $limit }
   } catch {}
 }
 
@@ -199,7 +204,8 @@ function Get-WindowElement($proc) {
 function Get-ElementByIndex($proc, [int]$idx) {
   $win = Get-WindowElement $proc
   $script:walked = New-Object System.Collections.ArrayList
-  Walk $win 0
+  $walkLimit = [Math]::Max($MaxElements, $idx + 1)
+  Walk $win 0 $walkLimit
   if ($idx -lt 0 -or $idx -ge $script:walked.Count) {
     Fail 'ELEMENT_UNAVAILABLE' "index $idx is outside the current tree (0..$($script:walked.Count - 1)). Observe the app again - the tree may have changed."
   }
@@ -235,19 +241,21 @@ switch ($Action) {
     $proc = Find-TargetProcess
     $win = Get-WindowElement $proc
     $script:walked = New-Object System.Collections.ArrayList
-    Walk $win 0
-    $list = @()
     $q = $Query.Trim().ToLower()
+    $walkLimit = if ($q) { [Math]::Max($MaxElements, 1000) } else { $MaxElements }
+    Walk $win 0 $walkLimit
+    $list = @()
     foreach ($w in $script:walked) {
       if ($q -and -not (($w.info.name + ' ' + $w.info.role + ' ' + $w.info.value).ToLower().Contains($q))) { continue }
       $list += $w.info
+      if ($list.Count -ge $MaxElements) { break }
     }
     Out-Json @{
       ok          = $true
       action      = 'observe'
       process     = $proc.ProcessName
       pid         = $proc.Id
-      windowTitle = [string]$proc.MainWindowTitle
+      windowTitle = Get-FreshTitle $proc
       treeCount   = $script:walked.Count
       listed      = $list.Count
       elements    = $list
@@ -300,7 +308,7 @@ switch ($Action) {
       target       = $entry.info
       pid          = $proc.Id
       process      = $proc.ProcessName
-      windowTitle  = [string]$proc.MainWindowTitle
+      windowTitle  = Get-FreshTitle $proc
       focusedAfter = Get-FocusedInfo
     }
     exit 0
@@ -329,7 +337,8 @@ switch ($Action) {
     }
     Start-Sleep -Milliseconds 250
     # Read the value back: acceptance is not proof the text landed.
-    $readBack = Get-ElementValue $el
+    $fullReadBack = Get-ElementValue $el ([Math]::Max(4096, $Text.Length + 256))
+    $readBack = if ($fullReadBack.Length -gt 80) { $fullReadBack.Substring(0, 80) } else { $fullReadBack }
     Out-Json @{
       ok           = $true
       action       = 'setValue'
@@ -337,10 +346,10 @@ switch ($Action) {
       target       = $entry.info
       requested    = $Text
       readBack     = $readBack
-      landed       = ($readBack -eq $Text -or $readBack.EndsWith($Text))
+      landed       = ($fullReadBack -eq $Text -or $fullReadBack.EndsWith($Text))
       pid          = $proc.Id
       process      = $proc.ProcessName
-      windowTitle  = [string]$proc.MainWindowTitle
+      windowTitle  = Get-FreshTitle $proc
       focusedAfter = Get-FocusedInfo
     }
     exit 0
@@ -361,7 +370,7 @@ switch ($Action) {
       sent         = $seq
       pid          = $proc.Id
       process      = $proc.ProcessName
-      windowTitle  = [string]$proc.MainWindowTitle
+      windowTitle  = Get-FreshTitle $proc
       focusedAfter = Get-FocusedInfo
     }
     exit 0
@@ -378,7 +387,7 @@ switch ($Action) {
       target       = $entry.info
       pid          = $proc.Id
       process      = $proc.ProcessName
-      windowTitle  = [string]$proc.MainWindowTitle
+      windowTitle  = Get-FreshTitle $proc
       focusedAfter = Get-FocusedInfo
     }
     exit 0
@@ -386,7 +395,6 @@ switch ($Action) {
 
   'scroll' {
     $proc = Find-TargetProcess
-    $pages = 1
     [Native.Mouse]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
     Start-Sleep -Milliseconds 250
     $win = Get-WindowElement $proc
@@ -396,10 +404,10 @@ switch ($Action) {
     $dir = $Direction.ToLower()
     if ($dir -ne 'down' -and $dir -ne 'up') { Fail 'INVALID_ARGUMENT' "direction must be up or down (got '$Direction')" }
     $delta = if ($dir -eq 'down') { -360 } else { 360 }
-    [Native.Mouse]::mouse_event(0x0800, 0, 0, [uint32]([Math]::Abs($delta)), [System.UIntPtr]::Zero)
-    if ($delta -lt 0) { Start-Sleep -Milliseconds 120; [Native.Mouse]::mouse_event(0x0800, 0, 0, [uint32]([Math]::Abs($delta)), [System.UIntPtr]::Zero) }
+    $wheelData = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$delta), 0)
+    [Native.Mouse]::mouse_event(0x0800, 0, 0, $wheelData, [System.UIntPtr]::Zero)
     Start-Sleep -Milliseconds 350
-    Out-Json @{ ok = $true; action = 'scroll'; direction = $dir; windowTitle = [string]$proc.MainWindowTitle }
+    Out-Json @{ ok = $true; action = 'scroll'; direction = $dir; windowTitle = Get-FreshTitle $proc }
     exit 0
   }
 
@@ -439,7 +447,7 @@ switch ($Action) {
       target       = $entry.info
       pid          = $proc.Id
       process      = $proc.ProcessName
-      windowTitle  = [string]$proc.MainWindowTitle
+      windowTitle  = Get-FreshTitle $proc
       focusedAfter = Get-FocusedInfo
     }
     exit 0

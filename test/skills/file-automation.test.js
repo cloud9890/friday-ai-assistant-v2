@@ -5,14 +5,21 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { documentsDir } from '../../server/lib/paths.js';
-import { authorize } from '../../server/security/kernel.js';
-import { policyHints, executeSkill } from '../../server/skills/registry.js';
-import { zipFolder } from '../../server/skills/zip_folder.js';
-import { convertImage } from '../../server/skills/convert_image.js';
 
-// Kept directly under Documents so the kernel's write-root policy accepts them.
+const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-home-fileauto-'));
+const auditLog = path.join(fakeHome, 'audit.jsonl');
+process.env.FRIDAY_HOME_DIR = fakeHome;
+process.env.FRIDAY_AUDIT_LOG = auditLog;
+
+const { documentsDir } = await import('../../server/lib/paths.js');
+const { authorize } = await import('../../server/security/kernel.js');
+const { policyHints, executeSkill } = await import('../../server/skills/registry.js');
+const { zipFolder } = await import('../../server/skills/zip_folder.js');
+const { convertImage } = await import('../../server/skills/convert_image.js');
+
+// Kept directly under the isolated Documents root so real user folders are untouched.
 fs.mkdirSync(documentsDir, { recursive: true });
 const scratch = fs.mkdtempSync(path.join(documentsDir, '.friday-fileauto-'));
 const scratchName = path.basename(scratch);
@@ -25,15 +32,14 @@ async function run(name, args) {
   const hints = policyHints(name, args);
   const decision = authorize({ tool: name, args, actor: 'agent', ...hints });
   if (decision.decision !== 'allow') return { denied: decision.reason, decision };
-  const reply = await executeSkill(name, args, hints, {});
+  const reply = await executeSkill(name, decision.clean || args, hints, {});
   return { reply, decision };
 }
 
 after(() => {
-  fs.rmSync(scratch, { recursive: true, force: true });
-  fs.rmSync(`${scratch}.zip`, { force: true });
-  fs.rmSync(pngPath, { force: true });
-  fs.rmSync(path.join(documentsDir, '.friday-img-1x1.jpg'), { force: true });
+  delete process.env.FRIDAY_HOME_DIR;
+  delete process.env.FRIDAY_AUDIT_LOG;
+  fs.rmSync(fakeHome, { recursive: true, force: true });
 });
 
 test('organize_files moves loose files into category folders and leaves the rest', async () => {
@@ -80,7 +86,7 @@ test('organize_files refuses a folder name that tries to escape', async () => {
   assert.equal(hints.__moves, undefined, 'the planner must yield no plan for an unsafe name');
 });
 
-test('zip_folder creates a real archive beside the folder', async () => {
+test('zip_folder creates a real archive beside the folder', { skip: process.platform !== 'win32' }, async () => {
   const { reply } = await run('zip_folder', { name: scratchName, parent: 'documents' });
   assert.match(reply, /Created/);
 
@@ -90,7 +96,7 @@ test('zip_folder creates a real archive beside the folder', async () => {
   assert.equal(head, 'PK', 'a real zip starts with the PK signature');
 });
 
-test('convert_image writes a real jpg with System.Drawing', async () => {
+test('convert_image writes a real jpg with System.Drawing', { skip: process.platform !== 'win32' }, async () => {
   const { reply } = await run('convert_image', { name: '.friday-img-1x1.png', parent: 'documents', format: 'jpg' });
   assert.match(reply, /Converted/);
 
@@ -117,7 +123,7 @@ test('the archiver and the converter hand file names to the program as arguments
 
   const convCalls = [];
   await convertImage({
-    source: 'C:\\a;b.png', dest: 'C:\\a;b.jpg', format: 'jpg',
+    source: 'C:\\a;b.png', dest: 'C:\\a;b.jpg', format: 'jpg', platform: 'win32',
     execFileImpl: (cmd, args, options, cb) => { convCalls.push({ cmd, args, options }); cb(null, 'ok', ''); }
   });
   assert.equal(convCalls[0].cmd, 'powershell.exe');
@@ -128,7 +134,7 @@ test('the archiver and the converter hand file names to the program as arguments
 test('the converter rejects an unsupported format and a non-Windows host without spawning anything', async () => {
   let spawned = false;
   const unsupported = await convertImage({
-    source: 'a.png', dest: 'a.gif', format: 'gif',
+    source: 'a.png', dest: 'a.gif', format: 'gif', platform: 'win32',
     execFileImpl: () => { spawned = true; }
   });
   assert.equal(unsupported.ok, false);

@@ -13,7 +13,7 @@
 
 import { RISK, CONFIRMATION, PERMISSION } from '../security/risk.js';
 import { scheduleJob } from '../lib/scheduler.js';
-import { resolveAt, humanTime } from '../lib/schedule-time.js';
+import { resolveAt, humanTime, normalizeRecurrence, humanRecurrence } from '../lib/schedule-time.js';
 
 /** A short label for the HUD task list. */
 function label(plan, args) {
@@ -25,14 +25,15 @@ function label(plan, args) {
 
 export default {
   name: 'schedule_task',
-  description: 'Schedules a safe read-only tool to run by itself at a future time and report the result ("every morning check my battery", "at 8am index my documents"). Only read-only tools can be scheduled; Boss approves the task now and it is re-checked when it runs.',
+  description: 'Schedules a safe read-only tool to run once or on a recurring schedule ("at 8am daily run daily_briefing", "every 2 hours index my documents"). Only read-only schedulable tools can be scheduled; Boss approves the task now and it is re-checked when it runs.',
   parameters: {
     type: 'object',
     properties: {
-      skill: { type: 'string', description: 'Name of the read-only tool to run later (e.g. index_folder, search_knowledge, fetch_battery_status)' },
+      skill: { type: 'string', description: 'Name of the read-only tool to run later (e.g. daily_briefing, index_folder, search_knowledge, fetch_battery_status, git_summary)' },
       args: { type: 'object', description: 'Arguments to pass that tool (same shape you would pass now)' },
       when: { type: 'string', description: 'ISO 8601 clock time; get it from get_current_time' },
       delay_minutes: { type: 'number', description: 'Relative delay in minutes, instead of "when"' },
+      recurrence: { type: 'string', description: 'Optional recurring schedule: daily | weekdays | hourly | every <N> hours | every <N> minutes' },
       text: { type: 'string', description: 'Optional short label for the task list' }
     },
     required: ['skill']
@@ -51,7 +52,8 @@ export default {
   describe(args) {
     const name = String(args.skill || '').trim() || 'a tool';
     const shape = args.args && Object.keys(args.args).length ? ` with ${JSON.stringify(args.args)}` : '';
-    return `Schedule "${name}"${shape} to run unattended. Boss approves the task now; it is skipped rather than run if it would need approval later.`;
+    const rec = args.recurrence ? ` (${args.recurrence})` : '';
+    return `Schedule "${name}"${shape}${rec} to run unattended. Boss approves the task now; it is skipped rather than run if it would need approval later.`;
   },
 
   execute(args, ctx, hints) {
@@ -61,14 +63,19 @@ export default {
     const at = resolveAt(args);
     if (Number.isNaN(at.getTime())) return 'Error: that time could not be understood.';
 
+    const rec = normalizeRecurrence(args.recurrence);
+    const recurrence = rec.ok ? rec.rule : null;
+
     const job = scheduleJob({
       text: label(plan, args),
       at: at.toISOString(),
       kind: 'task',
+      recurrence,
       action: { skill: plan.skill, args: plan.args }
     });
 
     const shape = plan.args && Object.keys(plan.args).length ? ` (${JSON.stringify(plan.args)})` : '';
-    return `Scheduled ${job.action.skill}${shape} for ${humanTime(at)}.`;
+    const recText = recurrence ? ` (repeats ${humanRecurrence(recurrence)})` : '';
+    return `Scheduled ${job.action.skill}${shape} for ${humanTime(at)}${recText}.`;
   }
 };

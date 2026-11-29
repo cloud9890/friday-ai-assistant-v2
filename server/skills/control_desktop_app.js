@@ -44,9 +44,12 @@ export default {
     const result = await handleDesktopAgent(args);
     if (!result.success) return `Desktop agent error: ${result.error}`;
     let msg = `Desktop agent action '${result.action}' completed.`;
-    if (result.analysis) msg += `\n[Visual Analysis]: ${result.analysis}`;
-    if (result.analysisError) msg += `\n[Vision analysis error]: ${result.analysisError}`;
-    if (result.result) msg += `\n${result.result}`;
+    if (result.result) {
+      msg += `\n${result.result}`;
+    } else {
+      if (result.analysis) msg += `\n[Visual Analysis]: ${result.analysis}`;
+      if (result.analysisError) msg += `\n[Vision analysis error]: ${result.analysisError}`;
+    }
     if (result.observation) msg += `\nCurrent element tree:\n${result.observation}`;
     return msg;
   }
