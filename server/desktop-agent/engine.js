@@ -11,6 +11,8 @@ import { runUia, runCapture, DesktopUseError } from './uia.js';
 import { runVisionAnalysis } from '../lib/vision-proxy.js';
 import { validateProcessTarget } from '../security/app-policy.js';
 import { clampInt } from '../web-agent/validate.js';
+import { desktopDriver, DESKTOP_DRIVERS } from '../computer/drivers.js';
+import { handleAgentDesktop } from '../computer/agent-desktop.js';
 
 const VISION_SYSTEM_PROMPT = `You are F.R.I.D.A.Y., Tony Stark's advanced tactical AI. Analyze the provided application window screenshot and answer the query directly in 1-3 concise sentences. Focus on what the user asked about.`;
 
@@ -76,9 +78,15 @@ function staleAdvisory(pid, index) {
 
 /* -------------------------------- dispatcher ------------------------------ */
 
-export async function handleDesktopAgent(body = {}) {
+export async function handleDesktopAgent(body = {}, deps = {}) {
   const action = typeof body.action === 'string' ? body.action.trim() : '';
   if (!action) return { success: false, error: 'Missing "action".' };
+
+  // agent-desktop is feature-gated. Its adapter exposes only FRIDAY's
+  // accessibility workflow and preserves kernel/application policy gates.
+  if (desktopDriver(deps.driver) === DESKTOP_DRIVERS.AGENT_DESKTOP) {
+    return handleAgentDesktop(body, deps.agentDesktop || {});
+  }
 
   const target = targetArgs(body);
 
@@ -94,6 +102,14 @@ export async function handleDesktopAgent(body = {}) {
       case 'listApps': {
         const payload = await runUia({ action: 'listApps' });
         return { success: true, action, apps: payload.apps, result: formatApps(payload.apps) };
+      }
+
+      // The legacy UIA bridge inventories one visible top-level window per
+      // process. Expose that same vetted inventory under listWindows so the
+      // shared skill contract remains useful when agent-desktop is disabled.
+      case 'listWindows': {
+        const payload = await runUia({ action: 'listApps' });
+        return { success: true, action, windows: payload.apps, result: formatApps(payload.apps) };
       }
 
       case 'observe': {

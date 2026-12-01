@@ -10,6 +10,8 @@ import { snapshotDOMWithRetry } from './dom-reader.js';
 import { captureScreenshot } from './screenshot.js';
 import { runVisionAnalysis } from '../lib/vision-proxy.js';
 import { checkUrlForAgent } from '../security/network-policy.js';
+import { browserDriver, BROWSER_DRIVERS } from '../computer/drivers.js';
+import { handleAgentBrowser } from '../computer/agent-browser.js';
 import {
   validateUrl, validateMode, clampInt, WAIT_MAX, sleep
 } from './validate.js';
@@ -112,6 +114,13 @@ async function attachSnapshotWith(snapshotFn, result, page, opts, before = null,
 export async function handleWebAgent(body = {}, deps = {}) {
   const action = typeof body.action === 'string' ? body.action.trim() : '';
   if (!action) return { success: false, error: 'Missing "action".' };
+
+  // The external driver is opt-in through FRIDAY_BROWSER_DRIVER. It receives
+  // the same model-facing action contract but implements it with scoped,
+  // snapshot-qualified CLI calls rather than exposing its full CLI surface.
+  if (browserDriver(deps.driver) === BROWSER_DRIVERS.AGENT_BROWSER) {
+    return handleAgentBrowser(body, deps.agentBrowser || {});
+  }
 
   const session = deps.session || getSession();
   const visionFn = deps.runVisionAnalysis || runVisionAnalysis;
