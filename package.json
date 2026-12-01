@@ -5,15 +5,18 @@
   "type": "module",
   "description": "F.R.I.D.A.Y. Stark Tactical AI Assistant — kernel-gated agentic HUD with local desktop, web, and knowledge automation.",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "dev": "vite --port 5173",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test",
+    "setup:agent-browser": "agent-browser install"
   },
   "dependencies": {
+    "agent-browser": "0.45.0",
+    "agent-desktop": "1.4.0",
     "docx": "^8.5.0",
     "mammoth": "^1.13.0",
     "pdf-parse": "^1.1.1",

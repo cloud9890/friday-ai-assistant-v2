@@ -11,7 +11,7 @@ test('control_desktop_app is registered with a valid OpenAI schema and medium ri
   assert.equal(tool.function.parameters.type, 'object');
   assert.ok(tool.function.description.length > 100, 'description must teach the workflow');
   const actions = tool.function.parameters.properties.action.enum;
-  for (const expected of ['listApps', 'observe', 'click', 'setValue', 'pressKey', 'focus', 'scroll', 'performAction', 'screenshot']) {
+  for (const expected of ['listApps', 'listWindows', 'observe', 'click', 'setValue', 'pressKey', 'focus', 'scroll', 'performAction', 'screenshot']) {
     assert.ok(actions.includes(expected), `action ${expected} must be in the enum`);
   }
 });
@@ -45,12 +45,21 @@ test('kernel refuses shell-process targets outright', () => {
   assert.equal(validateProcessTarget('cmd').ok, false);
 });
 
-test('schema validation drops unknown keys but keeps the action', () => {
+test('schema validation drops unknown keys but preserves the explicit desktop ref field', () => {
   const decision = authorize({
     tool: 'control_desktop_app', actor: 'agent',
     args: { action: 'observe', appName: 'notepad', __proto_pollution: 'x', steps: [] }
   });
   assert.equal(decision.decision, 'allow');
+
+  const refAction = authorize({
+    tool: 'control_desktop_app', actor: 'agent',
+    args: { action: 'click', appName: 'notepad', elementRef: '@s0001:e2', windowId: 'win-1', unexpected: 'drop-me' }
+  });
+  assert.equal(refAction.decision, 'allow');
+  assert.equal(refAction.clean.elementRef, '@s0001:e2');
+  assert.equal(refAction.clean.windowId, 'win-1');
+  assert.equal(refAction.clean.unexpected, undefined);
 });
 
 test('every sensitive process name is caught by the static validator', () => {

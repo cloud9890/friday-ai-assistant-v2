@@ -11,13 +11,13 @@ import { handleWebAgent } from '../web-agent/engine.js';
 export default {
   name: 'inspect_and_interact_web',
   description: [
-    'Drives a real Chrome browser on live websites. Workflow discipline:',
-    '1) navigate, then read the snapshot that comes back;',
-    '2) act ONLY on element IDs present in the latest snapshot — never guess an ID;',
+    'Drives a real, isolated browser on live websites. Workflow discipline:',
+    '1) navigate, then read the accessibility snapshot that comes back;',
+    '2) act ONLY on element handles from the latest snapshot — never guess a handle;',
     '3) after every action verify the effect from the fresh snapshot and observation line that returns;',
     '4) if an element is missing, re-read with getDOM (optionally with query=) — do not retry blindly;',
-    '5) use extract for long article text, screenshot (with a prompt) when you must SEE the page (canvas, images, layout), clickAt for targets that have no element ID (canvas, maps);',
-    '6) one browser action at a time; chain navigate -> read -> act -> verify until the task is done.'
+    '5) use extract for long article text and screenshot (with a prompt) only when you must SEE the page (canvas, images, layout);',
+    '6) one browser action at a time; chain navigate -> read -> act -> verify until the task is done. The agent-browser driver uses @eN accessibility refs; the legacy driver uses el-N IDs.'
   ].join(' '),
   parameters: {
     type: 'object',
